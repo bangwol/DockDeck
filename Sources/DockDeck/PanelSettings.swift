@@ -22,6 +22,7 @@ enum PanelSettings {
     private static let focusWidthMultiplierKey = "DockDeck.settings.focusWidthMultiplier"
     private static let focusHeightMultiplierKey = "DockDeck.settings.focusHeightMultiplier"
     private static let usageDisplayModeKey = "DockDeck.settings.usageDisplayMode"
+    private static let usageLayoutKey = "DockDeck.settings.usageLayout"
     private static let usageFontNameKey = "DockDeck.settings.usageFontName"
     private static let usageFontSizeKey = "DockDeck.settings.usageFontSize"
     private static let usageTextColorKey = "DockDeck.settings.usageTextColor"
@@ -124,6 +125,14 @@ enum PanelSettings {
                 .flatMap(UsageDisplayMode.init(rawValue:)) ?? .remaining
         }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: usageDisplayModeKey) }
+    }
+
+    static var usageLayout: UsageLayout {
+        get {
+            UserDefaults.standard.string(forKey: usageLayoutKey)
+                .flatMap(UsageLayout.init(rawValue:)) ?? .rows
+        }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: usageLayoutKey) }
     }
 
     static var usageFontName: String? {
@@ -631,6 +640,7 @@ enum PanelSettings {
         defaults.removeObject(forKey: focusWidthMultiplierKey)
         defaults.removeObject(forKey: focusHeightMultiplierKey)
         defaults.removeObject(forKey: usageDisplayModeKey)
+        defaults.removeObject(forKey: usageLayoutKey)
         defaults.removeObject(forKey: usageFontNameKey)
         defaults.removeObject(forKey: usageFontSizeKey)
         defaults.removeObject(forKey: usageTextColorKey)

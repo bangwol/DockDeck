@@ -145,6 +145,7 @@ struct UsagePanelConfiguration: Equatable {
     let fontSize: CGFloat
     let textColor: UsageTextColor
     let showsPace: Bool
+    var layout = UsageLayout.rows
 
     static var current: UsagePanelConfiguration {
         UsagePanelConfiguration(
@@ -152,7 +153,14 @@ struct UsagePanelConfiguration: Equatable {
             fontName: PanelSettings.usageFontName ?? TerminalTheme.defaultFontName,
             fontSize: PanelSettings.usageFontSize,
             textColor: PanelSettings.usageTextColor,
-            showsPace: PanelSettings.usageShowsPace)
+            showsPace: PanelSettings.usageShowsPace,
+            layout: PanelSettings.usageLayout)
+    }
+
+    func meterHelp(for window: UsageWindow, pace: UsagePace?) -> String {
+        "\(Int(displayMode.value(for: window).rounded()))% \(displayMode.title.lowercased()) · "
+            + UsageResetFormatter.helpText(for: window)
+            + (pace.map { " · \($0.helpText)" } ?? "")
     }
 
     func font(size: CGFloat? = nil, weight: Font.Weight) -> Font {
@@ -165,35 +173,127 @@ struct UsagePanelConfiguration: Equatable {
 }
 
 struct QuotaPanelView: View {
+    @Environment(\.displayScale) private var displayScale
     @ObservedObject var store: UsageStore
     let theme: Theme
     let configuration: UsagePanelConfiguration
 
     var body: some View {
         GeometryReader { proxy in
-            let compact = proxy.size.width < 240
-            let rows = CGFloat(max(store.providers.count, 1))
-            // The tallest a row can get. The roomier wide rhythm applies only while its rows
-            // still hold a stacked label, bar, and reset line without shrinking the text.
-            let rowHeight = (proxy.size.height - 6 - 2 * (rows - 1)) / rows
-            let snug = compact || (proxy.size.height - 10 - 3 * (rows - 1)) / rows < 26
-            let spacing: CGFloat = snug ? 2 : 3
-            VStack(spacing: spacing) {
-                ForEach(store.providers) { provider in
-                    QuotaRow(
-                        provider: provider,
-                        theme: theme,
-                        configuration: configuration,
-                        compact: compact,
-                        rowHeight: rowHeight)
-                    .frame(maxHeight: .infinity)
-                }
+            if configuration.layout == .columns {
+                columns(in: proxy.size)
+            } else {
+                rows(in: proxy.size)
             }
-            .padding(.horizontal, compact ? 6 : 8)
-            .padding(.vertical, snug ? 3 : 5)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(Color.black.opacity(0.001))
+    }
+
+    private func rows(in size: CGSize) -> some View {
+        let compact = size.width < 240
+        let rows = CGFloat(max(store.providers.count, 1))
+        // The tallest a row can get. The roomier wide rhythm applies only while its rows
+        // still hold a stacked label, bar, and reset line without shrinking the text.
+        let rowHeight = (size.height - 6 - 2 * (rows - 1)) / rows
+        let snug = compact || (size.height - 10 - 3 * (rows - 1)) / rows < 26
+        return VStack(spacing: snug ? 2 : 3) {
+            ForEach(store.providers) { provider in
+                QuotaRow(
+                    provider: provider,
+                    theme: theme,
+                    configuration: configuration,
+                    compact: compact,
+                    rowHeight: rowHeight)
+                .frame(maxHeight: .infinity)
+            }
+        }
+        .padding(.horizontal, compact ? 6 : 8)
+        .padding(.vertical, snug ? 3 : 5)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    // One column per provider. Columns align at the top so every mark sits on one line;
+    // the block as a whole is centered in the panel.
+    private func columns(in size: CGSize) -> some View {
+        let providers = store.providers
+        let column = UsageColumnMetrics(
+            panelHeight: size.height, fontSize: configuration.fontSize, providers: providers)
+        let divider = Color(configuration.textColor.color(for: theme)).opacity(0.14)
+        return HStack(alignment: .top, spacing: 0) {
+            ForEach(providers) { provider in
+                QuotaRow(
+                    provider: provider,
+                    theme: theme,
+                    configuration: configuration,
+                    compact: true,
+                    rowHeight: size.height,
+                    column: column)
+                .padding(.horizontal, UsageColumnMetrics.horizontalPadding)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background {
+            HStack(spacing: 0) {
+                ForEach(Array(providers.indices), id: \.self) { index in
+                    if index > 0 { divider.frame(width: 1 / max(displayScale, 1)) }
+                    Color.clear
+                }
+            }
+            .padding(.vertical, 7)
+        }
+        .padding(.horizontal, UsageColumnMetrics.panelPadding)
+        .padding(.vertical, UsageColumnMetrics.panelPadding)
+    }
+}
+
+/// Sizes shared by every column, derived once per panel so the columns match.
+struct UsageColumnMetrics: Equatable {
+    static let panelPadding: CGFloat = 3
+    static let horizontalPadding: CGFloat = 4
+    static let headerHeight: CGFloat = 14
+    static let markWidth: CGFloat = 12
+    static let spacing: CGFloat = 2
+    static let minimumBarWidth: CGFloat = 10
+
+    /// The largest size at which the header and the longest column still fit the panel.
+    let fontSizeLimit: CGFloat
+    let fontSize: CGFloat
+    /// Every column reserves the width of the longest name and of the longest label.
+    let titles: [String]
+    let labels: [String]
+
+    init(panelHeight: CGFloat, fontSize: CGFloat, providers: [ProviderUsage]) {
+        let windows = providers.flatMap { $0.windows.prefix(3) }
+        let lines = CGFloat(max(providers.map { min($0.windows.count, 3) }.max() ?? 1, 1))
+        let lineHeight = (panelHeight - Self.panelPadding * 2 - Self.headerHeight) / lines
+            - Self.spacing
+        // Whole points: SwiftUI rounds the size of a custom font.
+        fontSizeLimit = max((lineHeight / 1.2).rounded(.down), 7)
+        self.fontSize = min(max(fontSize - 1, 7), fontSizeLimit)
+        titles = Set(providers.map(\.id.title)).sorted()
+        labels = Set(windows.map(Self.label)).sorted()
+    }
+
+    /// Columns are narrow, so a two-part label such as "3P 5h" closes up to "3P5h".
+    static func label(for window: UsageWindow) -> String {
+        window.label.replacingOccurrences(of: " ", with: "")
+    }
+
+    /// Three characters beside a bar: a full 100 drops its percent sign, which leaves the
+    /// bars a character longer.
+    static func compactPercent(_ value: Int) -> String {
+        value >= 100 ? "100" : "\(value)%"
+    }
+}
+
+private extension View {
+    /// Reserves the width of the widest of `texts` in the current font.
+    func reservingWidth(for texts: [String], alignment: Alignment = .leading) -> some View {
+        ZStack(alignment: alignment) {
+            ForEach(texts, id: \.self) { Text($0).hidden() }
+            self
+        }
     }
 }
 
@@ -204,8 +304,100 @@ private struct QuotaRow: View {
     let configuration: UsagePanelConfiguration
     let compact: Bool
     let rowHeight: CGFloat
+    var column: UsageColumnMetrics?
 
     var body: some View {
+        Group {
+            if let column {
+                columnBody(column)
+            } else {
+                rowBody
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(accessibilityLabel)
+    }
+
+    @ViewBuilder
+    private func columnBody(_ column: UsageColumnMetrics) -> some View {
+        let windows = Array(provider.windows.prefix(3))
+        let size = min(
+            CompactReadability.size(column.fontSize, enabled: readable), column.fontSizeLimit)
+        let mark = UsageProviderMark(
+            provider: provider,
+            theme: theme,
+            fallbackColor: providerColor,
+            compact: true,
+            scale: 0.75)
+            .frame(width: UsageColumnMetrics.markWidth, height: UsageColumnMetrics.headerHeight)
+            .help(providerHelp)
+        VStack(alignment: .leading, spacing: UsageColumnMetrics.spacing) {
+            // Every column measures the same reserved widths, so all of them make the same
+            // choice: names everywhere or nowhere, and likewise the bars below.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 4) {
+                    mark
+                    Text(provider.id.title)
+                        .foregroundStyle(providerColor.opacity(0.72))
+                        .reservingWidth(for: column.titles)
+                }
+                mark
+            }
+            if windows.isEmpty {
+                Text(provider.freshness.label ?? "WAITING")
+                    .foregroundStyle(providerColor)
+                    .minimumScaleFactor(0.75)
+            } else {
+                ForEach(windows) { window in
+                    ViewThatFits(in: .horizontal) {
+                        columnLine(window, labels: column.labels, showsBar: true)
+                        columnLine(window, labels: column.labels, showsBar: false)
+                    }
+                }
+                .font(configuration.font(size: size, weight: .medium))
+            }
+        }
+        .font(configuration.font(size: size, weight: .semibold))
+        .lineLimit(1)
+    }
+
+    private func columnLine(_ window: UsageWindow, labels: [String], showsBar: Bool) -> some View {
+        let pace = usagePace(for: window)
+        let value = configuration.displayMode.value(for: window)
+        let label = Text(UsageColumnMetrics.label(for: window))
+            .foregroundColor(baseColor.opacity(0.72))
+            .reservingWidth(for: labels)
+        let percent = Int(value.rounded())
+        return HStack(spacing: 3) {
+            if showsBar {
+                // Label and value keep their reserved widths, so every bar in the panel
+                // has the same length. A stack would otherwise offer the label an equal
+                // share with the bar and truncate it.
+                label.fixedSize()
+                MeterBar(
+                    value: value,
+                    paceValue: pace?.markerValue(for: configuration.displayMode),
+                    baseColor: baseColor,
+                    meterColor: meterColor(for: window))
+                    .frame(
+                        minWidth: UsageColumnMetrics.minimumBarWidth,
+                        idealWidth: UsageColumnMetrics.minimumBarWidth, maxWidth: .infinity)
+                Text(UsageColumnMetrics.compactPercent(percent))
+                    .foregroundColor(meterColor(for: window))
+                    .reservingWidth(for: ["100", "88%"], alignment: .trailing)
+                    .fixedSize()
+            } else {
+                label.frame(maxWidth: .infinity, alignment: .leading)
+                Text("\(percent)%")
+                    .foregroundColor(meterColor(for: window))
+                    .fixedSize()
+            }
+        }
+        .help(configuration.meterHelp(for: window, pace: pace))
+    }
+
+    @ViewBuilder
+    private var rowBody: some View {
         let windows = Array(provider.windows.prefix(3))
         let spacing: CGFloat = compact ? 4 : 6
         let resetPlacement = UsageResetPlacement.resolved(
@@ -255,8 +447,6 @@ private struct QuotaRow: View {
                 }
             }
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(accessibilityLabel)
     }
 
     private var baseColor: Color {
@@ -457,10 +647,7 @@ private struct MeterLabel: View {
             .font(configuration.font(size: min(size, sizeLimit), weight: .medium))
             .lineLimit(1)
             .minimumScaleFactor(readable ? 1 : 0.68)
-            .help(
-                "\(value)% \(configuration.displayMode.title.lowercased()) · "
-                    + UsageResetFormatter.helpText(for: window)
-                    + (pace.map { " · \($0.helpText)" } ?? ""))
+            .help(configuration.meterHelp(for: window, pace: pace))
     }
 }
 

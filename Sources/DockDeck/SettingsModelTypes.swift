@@ -213,6 +213,7 @@ struct UsageSettingsState: Equatable {
     var displayMode: UsageDisplayMode
     var textColor: UsageTextColor
     var showsPace: Bool
+    var layout = UsageLayout.rows
 }
 
 struct SystemStatsSettingsState: Equatable {
@@ -304,6 +305,7 @@ enum UsageSettingsChange {
     case providers([UsageProviderID])
     case claudeRefreshMode(ClaudeUsageRefreshMode)
     case displayMode(UsageDisplayMode)
+    case layout(UsageLayout)
     case font(String)
     case fontSize(CGFloat)
     case textColor(UsageTextColor)

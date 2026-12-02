@@ -247,22 +247,82 @@ final class AntigravityUsageTests: XCTestCase {
         XCTAssertEqual(store.providers.map(\.id), [.codex, .claude, .antigravity])
 
         let size = NSSize(width: 214, height: 59)
-        let view = NSHostingView(rootView:
-            QuotaPanelView(
-                store: store,
-                theme: Theme.theme(id: ""),
-                configuration: UsagePanelConfiguration(
-                    displayMode: .remaining, fontName: "Menlo", fontSize: 10,
-                    textColor: .theme, showsPace: true))
-                .frame(width: size.width, height: size.height))
-        view.frame = NSRect(origin: .zero, size: size)
-        view.layoutSubtreeIfNeeded()
-        let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
-        view.cacheDisplay(in: view.bounds, to: bitmap)
+        for layout in UsageLayout.allCases {
+            var configuration = UsagePanelConfiguration(
+                displayMode: .remaining, fontName: "Menlo", fontSize: 10,
+                textColor: .theme, showsPace: true)
+            configuration.layout = layout
+            let view = NSHostingView(rootView:
+                QuotaPanelView(
+                    store: store, theme: Theme.theme(id: ""), configuration: configuration)
+                    .frame(width: size.width, height: size.height))
+            view.frame = NSRect(origin: .zero, size: size)
+            view.layoutSubtreeIfNeeded()
+            let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: bitmap)
 
-        XCTAssertEqual(view.frame.size, size)
-        XCTAssertGreaterThan(bitmap.pixelsWide, 0)
-        XCTAssertGreaterThan(bitmap.pixelsHigh, 0)
+            XCTAssertEqual(view.frame.size, size)
+            XCTAssertGreaterThan(bitmap.pixelsWide, 0)
+            XCTAssertGreaterThan(bitmap.pixelsHigh, 0)
+        }
+    }
+
+    func testUsageLayoutDefaultsToRowsAndPersists() {
+        let key = "DockDeck.settings.usageLayout"
+        let previous = UserDefaults.standard.object(forKey: key)
+        defer { UserDefaults.standard.set(previous, forKey: key) }
+
+        UserDefaults.standard.removeObject(forKey: key)
+        XCTAssertEqual(PanelSettings.usageLayout, .rows)
+        XCTAssertEqual(UsagePanelConfiguration.current.layout, .rows)
+        PanelSettings.usageLayout = .columns
+        XCTAssertEqual(UserDefaults.standard.string(forKey: key), "columns")
+        XCTAssertEqual(UsagePanelConfiguration.current.layout, .columns)
+        UserDefaults.standard.set("grid", forKey: key)
+        XCTAssertEqual(PanelSettings.usageLayout, .rows)
+    }
+
+    func testColumnMetricsFitTheTextToThePanelHeight() {
+        func provider(_ id: UsageProviderID, _ labels: [String?]) -> ProviderUsage {
+            ProviderUsage(
+                id: id, name: id.title.uppercased(),
+                windows: labels.enumerated().map { index, label in
+                    UsageWindow(
+                        durationMinutes: 300 * (index + 1), usedPercent: 10, resetsAt: nil,
+                        customLabel: label)
+                },
+                freshness: .live, detail: nil)
+        }
+        let providers = [
+            provider(.codex, [nil, nil]),
+            provider(.claude, [nil, nil, "FBL"]),
+            provider(.antigravity, [nil, nil, "3P 5h", "3P 7d"]),
+        ]
+
+        // Default Dock: a header and three lines leave room for 9 pt text.
+        let compact = UsageColumnMetrics(panelHeight: 59, fontSize: 10, providers: providers)
+        XCTAssertEqual(compact.fontSize, 9)
+        XCTAssertEqual(compact.fontSizeLimit, 9)
+        // Only the three visible windows count, and two-part labels close up.
+        XCTAssertEqual(compact.labels, ["10h", "3P5h", "5h", "FBL"])
+        XCTAssertEqual(compact.titles, ["Antigravity", "Claude", "Codex"])
+
+        // A large font setting is capped by the height; a small Dock stops at 7 pt.
+        XCTAssertEqual(
+            UsageColumnMetrics(panelHeight: 59, fontSize: 14, providers: providers).fontSize, 9)
+        XCTAssertEqual(
+            UsageColumnMetrics(panelHeight: 44, fontSize: 10, providers: providers).fontSize, 7)
+        // Two-line columns and a taller Dock keep the configured size minus one.
+        XCTAssertEqual(
+            UsageColumnMetrics(panelHeight: 59, fontSize: 12, providers: [providers[0]]).fontSize,
+            11)
+        XCTAssertEqual(
+            UsageColumnMetrics(panelHeight: 88, fontSize: 10, providers: providers).fontSize, 9)
+        XCTAssertEqual(UsageColumnMetrics(panelHeight: 59, fontSize: 10, providers: []).labels, [])
+
+        // Beside a bar every value takes three characters.
+        XCTAssertEqual(
+            [0, 8, 99, 100].map(UsageColumnMetrics.compactPercent), ["0%", "8%", "99%", "100"])
     }
 
     // MARK: - Helpers

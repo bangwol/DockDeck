@@ -21,6 +21,15 @@ when it fits, shortened to `HH:mm` today or `M/D` on another day. A row with
 three windows shows labels and bars only. Hover a meter or open the detail
 window for the full reset time. A taller Dock restores the stacked layout.
 
+Select **Columns** under **Settings → Usage → Layout** to give each provider a
+column instead of a row. Provider marks line up along the top, and every bar has
+the same length, so providers compare at a glance. Columns show labels, bars,
+and percentages; reset times stay in the hover text and the detail window.
+Provider names appear when every column has room for them, and a panel too
+narrow for bars shows the percentages alone. To keep the bars long, two-part
+labels close up (`3P 5h` reads `3P5h`) and a full meter reads `100` without the
+percent sign. **Rows** is the default.
+
 Resets later today use `HH:mm`; a different day uses `M/D HH:mm`. `--` means
 that the provider did not supply a timestamp or supplied one outside the supported
 calendar range. Invalid reset times do not affect the quota percentage. Hover a
