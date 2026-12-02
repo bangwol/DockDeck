@@ -4,7 +4,8 @@ import SwiftUI
 
 enum UsageResetFormatter {
     static func compactString(
-        for resetAt: Date?, now: Date = Date(), calendar: Calendar = .current
+        for resetAt: Date?, now: Date = Date(), calendar: Calendar = .current,
+        short: Bool = false
     ) -> String {
         guard let resetAt else { return "--" }
         let components = calendar.dateComponents([.month, .day, .hour, .minute], from: resetAt)
@@ -13,9 +14,8 @@ enum UsageResetFormatter {
         else { return "--" }
 
         let time = String(format: "%02d:%02d", hour, minute)
-        return calendar.isDate(resetAt, inSameDayAs: now)
-            ? time
-            : "\(month)/\(day) \(time)"
+        if calendar.isDate(resetAt, inSameDayAs: now) { return time }
+        return short ? "\(month)/\(day)" : "\(month)/\(day) \(time)"
     }
 
     static func helpText(for window: UsageWindow) -> String {
@@ -28,9 +28,15 @@ enum UsageResetFormatter {
 enum UsageResetPlacement: Equatable {
     case splitHeader
     case below
+    case inline
+    case hidden
 
-    static func forWindowCount(_ count: Int) -> Self {
-        count == 1 ? .splitHeader : .below
+    // Rows shorter than this cannot stack a label, a bar, and a reset line.
+    static let stackedMinimumRowHeight: CGFloat = 24
+
+    static func resolved(windowCount: Int, rowHeight: CGFloat) -> Self {
+        if rowHeight < stackedMinimumRowHeight { return windowCount > 2 ? .hidden : .inline }
+        return windowCount == 1 ? .splitHeader : .below
     }
 }
 
@@ -75,18 +81,28 @@ struct UsagePace: Equatable {
 }
 
 enum UsageProviderMarkAsset {
-    static func resourceName(for providerID: UsageProviderID, dark: Bool) -> String {
+    static func resourceName(for providerID: UsageProviderID, dark: Bool) -> String? {
         switch providerID {
         case .codex:
             dark ? "OpenAI-Blossom-White" : "OpenAI-Blossom-Black"
         case .claude:
             "ClaudeIcon-Rounded"
+        case .antigravity:
+            nil
         }
     }
 
     static func image(for providerID: UsageProviderID, dark: Bool) -> NSImage? {
-        images[resourceName(for: providerID, dark: dark)]
+        guard let name = resourceName(for: providerID, dark: dark) else {
+            return antigravityAppIcon
+        }
+        return images[name]
     }
+
+    // DockDeck bundles no Antigravity mark: use the installed app's icon, else the letter mark.
+    private static let antigravityAppIcon: NSImage? = NSWorkspace.shared
+        .urlForApplication(withBundleIdentifier: "com.google.antigravity")
+        .map { NSWorkspace.shared.icon(forFile: $0.path) }
 
     private static let images: [String: NSImage] = {
         let names = [
@@ -156,18 +172,25 @@ struct QuotaPanelView: View {
     var body: some View {
         GeometryReader { proxy in
             let compact = proxy.size.width < 240
-            VStack(spacing: compact ? 2 : 3) {
+            let rows = CGFloat(max(store.providers.count, 1))
+            // The tallest a row can get. The roomier wide rhythm applies only while its rows
+            // still hold a stacked label, bar, and reset line without shrinking the text.
+            let rowHeight = (proxy.size.height - 6 - 2 * (rows - 1)) / rows
+            let snug = compact || (proxy.size.height - 10 - 3 * (rows - 1)) / rows < 26
+            let spacing: CGFloat = snug ? 2 : 3
+            VStack(spacing: spacing) {
                 ForEach(store.providers) { provider in
                     QuotaRow(
                         provider: provider,
                         theme: theme,
                         configuration: configuration,
-                        compact: compact)
+                        compact: compact,
+                        rowHeight: rowHeight)
                     .frame(maxHeight: .infinity)
                 }
             }
             .padding(.horizontal, compact ? 6 : 8)
-            .padding(.vertical, compact ? 3 : 5)
+            .padding(.vertical, snug ? 3 : 5)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(Color.black.opacity(0.001))
@@ -180,20 +203,27 @@ private struct QuotaRow: View {
     let theme: Theme
     let configuration: UsagePanelConfiguration
     let compact: Bool
+    let rowHeight: CGFloat
 
     var body: some View {
         let windows = Array(provider.windows.prefix(3))
         let spacing: CGFloat = compact ? 4 : 6
-        let providerWidth: CGFloat = compact ? 26 : 32
-        let resetPlacement = UsageResetPlacement.forWindowCount(windows.count)
+        let resetPlacement = UsageResetPlacement.resolved(
+            windowCount: windows.count, rowHeight: rowHeight)
+        // Three providers leave rows shorter than a full-size mark; a shrunken mark may
+        // still reach into the gap between rows.
+        let markBox: CGFloat = compact ? 22 : 24
+        let markScale = min(max(rowHeight + 2.5, 1) / markBox, 1)
 
         HStack(alignment: .center, spacing: spacing) {
             UsageProviderMark(
                 provider: provider,
                 theme: theme,
                 fallbackColor: providerColor,
-                compact: compact)
-                .frame(width: providerWidth)
+                compact: compact,
+                scale: markScale)
+                .frame(
+                    width: (compact ? 26 : 32) * markScale, height: min(rowHeight, markBox))
                 .help(providerHelp)
 
             if windows.isEmpty {
@@ -216,6 +246,8 @@ private struct QuotaRow: View {
                             meterColor: meterColor(for: window),
                             dense: windows.count > 2,
                             resetPlacement: resetPlacement,
+                            // Label line plus bar must fit the row.
+                            labelSizeLimit: max(rowHeight - 5.5, 7),
                             columnSpacing: spacing,
                             pace: pace)
                         .frame(maxWidth: .infinity)
@@ -275,6 +307,7 @@ private struct UsageProviderMark: View {
     let theme: Theme
     let fallbackColor: Color
     let compact: Bool
+    let scale: CGFloat
 
     var body: some View {
         ZStack {
@@ -311,9 +344,9 @@ private struct UsageProviderMark: View {
     private var markSize: CGFloat {
         switch provider.id {
         case .codex:
-            compact ? 22 : 24
-        case .claude:
-            compact ? 16 : 18
+            (compact ? 22 : 24) * scale
+        case .claude, .antigravity:
+            (compact ? 16 : 18) * scale
         }
     }
 
@@ -338,20 +371,23 @@ private struct UsageMeter: View {
     let meterColor: Color
     let dense: Bool
     let resetPlacement: UsageResetPlacement
+    let labelSizeLimit: CGFloat
     let columnSpacing: CGFloat
     let pace: UsagePace?
 
     var body: some View {
+        let label = MeterLabel(
+            window: window,
+            configuration: configuration,
+            baseColor: baseColor,
+            meterColor: meterColor,
+            dense: dense,
+            sizeLimit: labelSizeLimit,
+            pace: pace)
         VStack(spacing: resetPlacement == .splitHeader ? 2 : 1) {
             if resetPlacement == .splitHeader && !readable {
                 HStack(alignment: .firstTextBaseline, spacing: columnSpacing) {
-                    MeterLabel(
-                        window: window,
-                        configuration: configuration,
-                        baseColor: baseColor,
-                        meterColor: meterColor,
-                        dense: dense,
-                        pace: pace)
+                    label
                         .frame(maxWidth: .infinity, alignment: .center)
                     ResetLabel(
                         window: window,
@@ -361,14 +397,29 @@ private struct UsageMeter: View {
                         placement: resetPlacement)
                         .frame(maxWidth: .infinity, alignment: .center)
                 }
+            } else if resetPlacement == .inline || resetPlacement == .hidden {
+                // Short rows read as left-aligned clusters: label, then its reset if it fits.
+                Group {
+                    if resetPlacement == .inline && !readable && window.resetsAt != nil {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                                label
+                                ResetLabel(
+                                    window: window,
+                                    configuration: configuration,
+                                    baseColor: baseColor,
+                                    dense: true,
+                                    placement: resetPlacement)
+                            }
+                            label
+                        }
+                    } else {
+                        label
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             } else {
-                MeterLabel(
-                    window: window,
-                    configuration: configuration,
-                    baseColor: baseColor,
-                    meterColor: meterColor,
-                    dense: dense,
-                    pace: pace)
+                label
             }
             MeterBar(
                 value: configuration.displayMode.value(for: window),
@@ -394,16 +445,16 @@ private struct MeterLabel: View {
     let baseColor: Color
     let meterColor: Color
     let dense: Bool
+    let sizeLimit: CGFloat
     let pace: UsagePace?
 
     var body: some View {
         let value = Int(configuration.displayMode.value(for: window).rounded())
+        let size = CompactReadability.size(
+            max(configuration.fontSize - (dense ? 0.5 : 0), 7), enabled: readable)
         (Text(window.label).foregroundColor(baseColor.opacity(0.72))
             + Text(" \(value)%").foregroundColor(meterColor))
-            .font(
-                configuration.font(
-                    size: CompactReadability.size(max(configuration.fontSize - (dense ? 0.5 : 0), 7), enabled: readable),
-                    weight: .medium))
+            .font(configuration.font(size: min(size, sizeLimit), weight: .medium))
             .lineLimit(1)
             .minimumScaleFactor(readable ? 1 : 0.68)
             .help(
@@ -426,7 +477,9 @@ private struct ResetLabel: View {
                 Image(systemName: "arrow.clockwise")
                     .font(.system(size: max(fontSize - 0.5, 6), weight: .semibold))
             }
-            Text(UsageResetFormatter.compactString(for: window.resetsAt))
+            Text(
+                UsageResetFormatter.compactString(
+                    for: window.resetsAt, short: placement == .inline))
                 .font(configuration.font(size: fontSize, weight: .medium))
                 .monospacedDigit()
         }

@@ -140,7 +140,7 @@ enum PanelModuleRegistry {
             id: .terminal, title: "Terminal", subtitle: "Interactive login shell",
             symbolName: "terminal", settingsPane: .terminal),
         PanelModuleDefinition(
-            id: .usage, title: "Usage", subtitle: "Codex and Claude limits",
+            id: .usage, title: "Usage", subtitle: "Codex, Claude, and Antigravity limits",
             symbolName: "chart.bar", settingsPane: .usage),
         PanelModuleDefinition(
             id: .systemStats, title: "System Stats", subtitle: "Selectable local metrics",

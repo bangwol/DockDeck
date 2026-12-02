@@ -12,6 +12,7 @@ ID-signed and notarized stable binary is not available yet.
 | Accessibility permission | Precise Dock geometry and display tracking |
 | [Codex CLI](https://github.com/openai/codex), signed in | Codex Usage values |
 | [Claude Code](https://code.claude.com/docs/en/installation), signed in | Claude Usage values |
+| [Antigravity CLI](https://antigravity.google/docs/install) (`agy`), signed in | Antigravity Usage values (off until enabled) |
 | [GitHub CLI](https://cli.github.com/), signed in | Project Pulse and GitHub Inbox |
 | Docker CLI and a running local engine | Docker module |
 | Built-in macOS Music app | Music module |

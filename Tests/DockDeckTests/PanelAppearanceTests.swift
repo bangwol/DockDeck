@@ -685,6 +685,7 @@ final class PanelAppearanceTests: XCTestCase {
         let model = makeSettingsModel(
             configuration: .legacy(order: .terminalLeft, enabledPanels: .all))
 
+        model.setUsageProvider(.antigravity, enabled: false)
         model.setUsageProvider(.claude, enabled: false)
         model.setUsageProvider(.codex, enabled: false)
 

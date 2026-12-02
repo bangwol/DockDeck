@@ -21,7 +21,7 @@ without taking over the menu bar or desktop.
 ## Highlights
 
 - Keep a persistent interactive terminal beside the Dock.
-- See Codex and Claude limits, remaining capacity, and reset times.
+- See Codex, Claude, and Antigravity limits, remaining capacity, and reset times.
 - Arrange 17 modules between left and right decks with drag and drop.
 - Scroll manually or auto-slide selected modules on a shared timer.
 - Open resizable detail views without losing the compact deck layout.

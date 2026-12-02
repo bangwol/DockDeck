@@ -11,6 +11,7 @@ pointer coordinates, or clicked content.
 | --- | --- | --- |
 | Codex | `codex app-server` using `account/rateLimits/read` | Runs the locally installed official Codex CLI as a long-lived subprocess. |
 | Claude | Official Claude Code `/usage`; optional status-line JSON | Automatic mode briefly launches the signed-in local CLI in safe mode, captures bounded usage text in memory, then exits. Status Line Only stores only `rate_limits` and an observation timestamp in a local cache. DockDeck never reads Claude OAuth credentials. |
+| Antigravity | Official Antigravity CLI `agy -p /usage --output-format json` | Off until enabled. Briefly launches the signed-in local CLI in headless mode from an empty private directory, reads bounded JSON in memory, then exits. DockDeck never reads Antigravity credentials and never calls Google endpoints itself. |
 | System Stats | macOS host, file-system, routing, IOKit, Network, and `ProcessInfo` APIs; optional validated local Stats SMC tool | Samples selected CPU, GPU, memory, disk, network-counter, and temperature values locally. Trends stay in memory for at most 15 minutes. |
 | Service Monitor | User-configured HTTPS or local HTTP URLs | Sends cookie-free `HEAD` requests with a byte-range `GET` fallback. Common URL credential fields are rejected before local storage; recent latency stays in memory for at most 15 minutes. |
 | Weather | Open-Meteo forecast and geocoding APIs | Sends searches and selected coordinates over HTTPS only while used, and stores the selected city locally. |
@@ -36,8 +37,9 @@ cache locations are documented in the [Terminal](modules/terminal.md#settings-an
 and [Usage](modules/usage.md#local-files-and-process-boundaries) guides.
 
 Authentication remains with each official CLI. DockDeck neither copies nor
-persists Codex, Claude, GitHub, or Docker credentials. Diagnostic reports use an
-allowlist and omit paths, URLs, account identifiers, command output, and tokens.
+persists Codex, Claude, Antigravity, GitHub, or Docker credentials. Diagnostic
+reports use an allowlist and omit paths, URLs, account identifiers, command
+output, and tokens.
 
 ## Network access
 

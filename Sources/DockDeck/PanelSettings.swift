@@ -165,15 +165,15 @@ enum PanelSettings {
     static var enabledUsageProviders: [UsageProviderID] {
         get {
             guard let stored = UserDefaults.standard.stringArray(forKey: enabledUsageProvidersKey)
-            else { return UsageProviderID.allCases }
+            else { return UsageProviderID.defaultEnabled }
             let selected = Set(stored.compactMap(UsageProviderID.init(rawValue:)))
             let providers = UsageProviderID.allCases.filter(selected.contains)
-            return providers.isEmpty ? UsageProviderID.allCases : providers
+            return providers.isEmpty ? UsageProviderID.defaultEnabled : providers
         }
         set {
             let selected = Set(newValue)
             let providers = UsageProviderID.allCases.filter(selected.contains)
-            let resolved = providers.isEmpty ? UsageProviderID.allCases : providers
+            let resolved = providers.isEmpty ? UsageProviderID.defaultEnabled : providers
             UserDefaults.standard.set(resolved.map(\.rawValue), forKey: enabledUsageProvidersKey)
         }
     }

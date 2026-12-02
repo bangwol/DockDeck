@@ -1,7 +1,8 @@
 # Usage
 
-The Usage module shows supported Codex and Claude quota windows. Either provider
-can be enabled independently under **Settings → Usage**.
+The Usage module shows supported Codex, Claude, and Antigravity quota windows.
+Each provider can be enabled independently under **Settings → Usage**.
+Antigravity stays off until you enable it.
 
 ## Values and layout
 
@@ -13,6 +14,12 @@ Each meter shows the provider-supplied reset time in the Mac's local time zone.
 A provider with one returned window uses a two-column header: usage is centered
 in the first column and its reset time in the second. Providers with two or
 three windows place each reset below its matching bar.
+
+Three providers at the default Dock height leave rows too short for a separate
+reset line. A row with one or two windows then shows each reset beside its label
+when it fits, shortened to `HH:mm` today or `M/D` on another day. A row with
+three windows shows labels and bars only. Hover a meter or open the detail
+window for the full reset time. A taller Dock restores the stacked layout.
 
 Resets later today use `HH:mm`; a different day uses `M/D HH:mm`. `--` means
 that the provider did not supply a timestamp or supplied one outside the supported
@@ -116,6 +123,54 @@ panel in both Remaining and Used modes. It also shows the last successful
 observation, refresh errors alongside cached values, the approximate next check,
 and a manual refresh button. Manual refresh retains the existing probe cooldown.
 
+## Antigravity
+
+Enable **Antigravity** under **Settings → Usage → Providers** to show Google
+Antigravity plan limits. DockDeck then runs the installed official Antigravity
+CLI in headless print mode and reads the JSON it prints:
+
+```text
+agy -p /usage --output-format json
+```
+
+The command answers locally without starting a model turn or saving a
+conversation. DockDeck does not read Antigravity tokens or the macOS Keychain
+item, and it does not call Google endpoints itself. As of 2026-12-02, Google's
+[Antigravity FAQ](https://antigravity.google/docs/faq) and
+[Additional Terms](https://antigravity.google/terms) allow other tools to run
+the unmodified CLI through supported interfaces such as
+[headless mode](https://antigravity.google/docs/cli/headless), and still
+prohibit using Antigravity credentials directly in third-party software. Review
+the current terms before enabling the provider.
+
+DockDeck looks for `agy` in `/opt/homebrew/bin`, `/usr/local/bin`,
+`~/.local/bin`, and then `PATH`. Set `DOCKDECK_ANTIGRAVITY_PATH` to use another
+location. The provider shows `SET UP` when the CLI is missing. Its mark is the
+installed Antigravity app's icon, or a letter when the app is not installed.
+
+The panel shows the Gemini 5-hour and weekly limits. Limits for third-party
+models appear as `3P 5h` and `3P 7d` only after they have been used. The compact
+panel shows up to three meters, the tightest third-party limit first, and the
+detail window lists all of them. The CLI reports only a rolling placeholder
+reset for an unused limit, so DockDeck shows 100% without a reset time.
+
+A probe runs when the provider is enabled, at launch, and then at a randomized
+15–30 minute interval. Waking the display or unlocking the session runs a probe
+only if that interval has passed. Click the compact panel, press `⌘R`, or use
+the detail window's refresh button for a manual refresh; launches stay at least
+60 seconds apart. Opening a Deck menu does not start a probe.
+
+A signed-out CLI opens its own browser sign-in page and waits up to 60 seconds
+on every run, and no option turns that off. After an authentication failure the
+provider therefore shows `SIGN IN` and background probes stop, including after
+DockDeck restarts. Run `agy` in a terminal to sign in, then refresh manually or
+turn the provider off and on. Other failures keep the last values as stale data
+and retry on the normal schedule.
+
+Each probe is limited to 75 seconds and 256 KiB of output. Sleep, lock,
+disabling the provider, and app shutdown cancel a running probe and stop its
+process group.
+
 ## Provider states and colors
 
 Provider marks show data state without adding a detached status dot:
@@ -163,3 +218,15 @@ DockDeck removes
 environment. Authentication remains owned by the installed Claude Code CLI;
 DockDeck does not read token files, browser sessions, or undocumented account
 endpoints.
+
+Antigravity probes run in this empty private working directory, so project
+rules, hooks, and MCP servers are not loaded:
+
+```text
+~/Library/Application Support/DockDeck/AntigravityProbe
+```
+
+The directory uses `0700` permissions and the CLI writes nothing to it. DockDeck
+sets `AGY_CLI_DISABLE_AUTO_UPDATE=true` for the child process so a background
+probe does not start a CLI update. Captured output is not persisted or logged.
+The sign-in pause is stored as a single flag in macOS preferences.
