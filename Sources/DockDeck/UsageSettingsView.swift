@@ -65,6 +65,25 @@ struct UsageSettingsView: View {
                             .pickerStyle(.segmented)
                         }
                         Divider()
+                        SettingsPickerRow(title: "Layout") {
+                            Picker(
+                                "Usage layout",
+                                selection: Binding(
+                                    get: { model.values.usage.layout },
+                                    set: model.setUsageLayout)
+                            ) {
+                                ForEach(UsageLayout.allCases, id: \.self) {
+                                    Text($0.title).tag($0)
+                                }
+                            }
+                            .labelsHidden()
+                            .pickerStyle(.segmented)
+                        }
+                        Text(model.values.usage.layout.subtitle)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Divider()
                         SettingsSwitchRow(
                             title: "Even-use marker",
                             subtitle: "Compare quota use with elapsed time in each window.",

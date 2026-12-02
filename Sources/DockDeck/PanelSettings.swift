@@ -22,6 +22,7 @@ enum PanelSettings {
     private static let focusWidthMultiplierKey = "DockDeck.settings.focusWidthMultiplier"
     private static let focusHeightMultiplierKey = "DockDeck.settings.focusHeightMultiplier"
     private static let usageDisplayModeKey = "DockDeck.settings.usageDisplayMode"
+    private static let usageLayoutKey = "DockDeck.settings.usageLayout"
     private static let usageFontNameKey = "DockDeck.settings.usageFontName"
     private static let usageFontSizeKey = "DockDeck.settings.usageFontSize"
     private static let usageTextColorKey = "DockDeck.settings.usageTextColor"
@@ -126,6 +127,14 @@ enum PanelSettings {
         set { UserDefaults.standard.set(newValue.rawValue, forKey: usageDisplayModeKey) }
     }
 
+    static var usageLayout: UsageLayout {
+        get {
+            UserDefaults.standard.string(forKey: usageLayoutKey)
+                .flatMap(UsageLayout.init(rawValue:)) ?? .rows
+        }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: usageLayoutKey) }
+    }
+
     static var usageFontName: String? {
         get { UserDefaults.standard.string(forKey: usageFontNameKey) }
         set { UserDefaults.standard.set(newValue, forKey: usageFontNameKey) }
@@ -165,15 +174,15 @@ enum PanelSettings {
     static var enabledUsageProviders: [UsageProviderID] {
         get {
             guard let stored = UserDefaults.standard.stringArray(forKey: enabledUsageProvidersKey)
-            else { return UsageProviderID.allCases }
+            else { return UsageProviderID.defaultEnabled }
             let selected = Set(stored.compactMap(UsageProviderID.init(rawValue:)))
             let providers = UsageProviderID.allCases.filter(selected.contains)
-            return providers.isEmpty ? UsageProviderID.allCases : providers
+            return providers.isEmpty ? UsageProviderID.defaultEnabled : providers
         }
         set {
             let selected = Set(newValue)
             let providers = UsageProviderID.allCases.filter(selected.contains)
-            let resolved = providers.isEmpty ? UsageProviderID.allCases : providers
+            let resolved = providers.isEmpty ? UsageProviderID.defaultEnabled : providers
             UserDefaults.standard.set(resolved.map(\.rawValue), forKey: enabledUsageProvidersKey)
         }
     }
@@ -631,6 +640,7 @@ enum PanelSettings {
         defaults.removeObject(forKey: focusWidthMultiplierKey)
         defaults.removeObject(forKey: focusHeightMultiplierKey)
         defaults.removeObject(forKey: usageDisplayModeKey)
+        defaults.removeObject(forKey: usageLayoutKey)
         defaults.removeObject(forKey: usageFontNameKey)
         defaults.removeObject(forKey: usageFontSizeKey)
         defaults.removeObject(forKey: usageTextColorKey)

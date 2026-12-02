@@ -20,6 +20,26 @@ enum UsageDisplayMode: String, CaseIterable {
         }
     }
 }
+
+enum UsageLayout: String, CaseIterable {
+    case rows
+    case columns
+
+    var title: String {
+        switch self {
+        case .rows: "Rows"
+        case .columns: "Columns"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .rows: "One provider per row, with reset times where they fit."
+        case .columns: "One provider per column. Hover a meter for its reset time."
+        }
+    }
+}
+
 enum ClaudeUsageRefreshMode: String, CaseIterable {
     case automatic
     case statusLineOnly

@@ -140,7 +140,7 @@ enum PanelModuleRegistry {
             id: .terminal, title: "Terminal", subtitle: "Interactive login shell",
             symbolName: "terminal", settingsPane: .terminal),
         PanelModuleDefinition(
-            id: .usage, title: "Usage", subtitle: "Codex and Claude limits",
+            id: .usage, title: "Usage", subtitle: "Codex, Claude, and Antigravity limits",
             symbolName: "chart.bar", settingsPane: .usage),
         PanelModuleDefinition(
             id: .systemStats, title: "System Stats", subtitle: "Selectable local metrics",
@@ -213,6 +213,7 @@ struct UsageSettingsState: Equatable {
     var displayMode: UsageDisplayMode
     var textColor: UsageTextColor
     var showsPace: Bool
+    var layout = UsageLayout.rows
 }
 
 struct SystemStatsSettingsState: Equatable {
@@ -304,6 +305,7 @@ enum UsageSettingsChange {
     case providers([UsageProviderID])
     case claudeRefreshMode(ClaudeUsageRefreshMode)
     case displayMode(UsageDisplayMode)
+    case layout(UsageLayout)
     case font(String)
     case fontSize(CGFloat)
     case textColor(UsageTextColor)
