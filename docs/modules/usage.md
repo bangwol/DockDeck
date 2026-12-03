@@ -164,7 +164,7 @@ detail window lists all of them. The CLI reports only a rolling placeholder
 reset for an unused limit, so DockDeck shows 100% without a reset time.
 
 A probe runs when the provider is enabled, at launch, and then at a randomized
-15–30 minute interval. Waking the display or unlocking the session runs a probe
+10–20 minute interval. Waking the display or unlocking the session runs a probe
 only if that interval has passed. Click the compact panel, press `⌘R`, or use
 the detail window's refresh button for a manual refresh; launches stay at least
 60 seconds apart. Opening a Deck menu does not start a probe.
