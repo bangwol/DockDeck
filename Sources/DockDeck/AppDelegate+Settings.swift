@@ -372,7 +372,8 @@ extension AppDelegate {
                 fontSize: PanelSettings.usageFontSize,
                 displayMode: PanelSettings.usageDisplayMode,
                 textColor: PanelSettings.usageTextColor,
-                showsPace: PanelSettings.usageShowsPace),
+                showsPace: PanelSettings.usageShowsPace,
+                layout: PanelSettings.usageLayout),
             systemStats: SystemStatsSettingsState(
                 refreshInterval: PanelSettings.systemStatsRefreshInterval,
                 metrics: PanelSettings.systemStatsMetrics,
@@ -450,6 +451,9 @@ extension AppDelegate {
             applyFont()
         case .usage(.displayMode(let mode)):
             PanelSettings.usageDisplayMode = mode
+            for controller in readOnlyDeckPanelControllers { controller.applySettings() }
+        case .usage(.layout(let layout)):
+            PanelSettings.usageLayout = layout
             for controller in readOnlyDeckPanelControllers { controller.applySettings() }
         case .usage(.providers(let providers)):
             PanelSettings.enabledUsageProviders = providers

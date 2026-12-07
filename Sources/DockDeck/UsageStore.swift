@@ -4,6 +4,10 @@ import Foundation
 enum UsageProviderID: String, CaseIterable, Codable, Identifiable {
     case codex
     case claude
+    case antigravity
+
+    /// Antigravity is opt-in: enabling it lets DockDeck run the `agy` CLI in the background.
+    static let defaultEnabled: [UsageProviderID] = [.codex, .claude]
 
     var id: Self { self }
 
@@ -11,6 +15,7 @@ enum UsageProviderID: String, CaseIterable, Codable, Identifiable {
         switch self {
         case .codex: "Codex"
         case .claude: "Claude"
+        case .antigravity: "Antigravity"
         }
     }
 
@@ -18,6 +23,7 @@ enum UsageProviderID: String, CaseIterable, Codable, Identifiable {
         switch self {
         case .codex: "OpenAI account limits"
         case .claude: "Claude Code account limits"
+        case .antigravity: "Google Antigravity limits; runs the agy CLI in the background"
         }
     }
 }
@@ -96,6 +102,7 @@ struct ProviderUsage: Identifiable, Equatable {
 enum UsageProviderError: LocalizedError {
     case executableNotFound
     case claudeExecutableNotFound
+    case antigravityExecutableNotFound
     case bridgeNotInstalled
     case authenticationRequired(String)
     case invalidResponse(String)
@@ -107,6 +114,8 @@ enum UsageProviderError: LocalizedError {
             "Codex CLI executable not found"
         case .claudeExecutableNotFound:
             "Claude Code executable not found"
+        case .antigravityExecutableNotFound:
+            "Antigravity CLI (agy) executable not found"
         case .bridgeNotInstalled:
             "Claude Code status-line bridge cache not found"
         case .authenticationRequired(let message), .invalidResponse(let message),
@@ -122,6 +131,7 @@ final class UsageStore: ObservableObject {
     // Direct (10 s + kill waits) and PTY (16 s + exit wait) attempts plus cleanup can take
     // just over 30 s; a shorter watchdog would discard a valid late result as a timeout.
     private static let defaultClaudeProbeTimeout: TimeInterval = 40
+    private static let antigravityProbePausedKey = "DockDeck.usage.antigravityProbePaused"
 
     @Published private(set) var providers: [ProviderUsage]
 
@@ -131,13 +141,17 @@ final class UsageStore: ObservableObject {
     private let nextClaudeProbeDelay: () -> TimeInterval
     private let claudeProbeTimeout: TimeInterval
     private let claudeProbeQueue: DispatchQueue
+    private let antigravityUsage: (Progress) -> Result<UsageProviderSnapshot, UsageProviderError>
+    private let nextAntigravityProbeDelay: () -> TimeInterval
+    private let antigravityProbeQueue: DispatchQueue
+    private let defaults: UserDefaults
     private let uptime: () -> TimeInterval
     private let logger: (String) -> Void
     private var providerSnapshots: [UsageProviderID: ProviderUsage]
     private var claudeBridgeSnapshot: UsageProviderSnapshot?
     private var claudeCommandSnapshot: UsageProviderSnapshot?
     private var claudeProbeError: UsageProviderError?
-    private var enabledProviderIDs = Set(UsageProviderID.allCases)
+    private var enabledProviderIDs: Set<UsageProviderID>
     var nextRefreshAt: Date? { refreshTimer?.fireDate }
 
     private var refreshTimer: Timer?
@@ -147,6 +161,12 @@ final class UsageStore: ObservableObject {
     private var claudeProbeInFlight = false
     private var claudeProbeGeneration = 0
     private var lastClaudeProbeUptime: TimeInterval?
+    private var antigravityProbeTimer: Timer?
+    private var antigravityProbeCancellation: Progress?
+    private var antigravityProbeGeneration = 0
+    // Wall-clock times, so a probe that came due while the Mac slept runs on wake.
+    private var lastAntigravityProbeAt = Date.distantPast
+    private var nextAntigravityProbeAt = Date.distantPast
     private var started = false
     private var systemRefreshActive = true
     private var claudeRefreshMode = ClaudeUsageRefreshMode.automatic
@@ -162,16 +182,27 @@ final class UsageStore: ObservableObject {
         claudeProbeTimeout: TimeInterval = UsageStore.defaultClaudeProbeTimeout,
         claudeProbeQueue: DispatchQueue = DispatchQueue(
             label: "DockDeck.ClaudeUsageProbe", qos: .utility),
+        antigravityUsage: @escaping (Progress) -> Result<UsageProviderSnapshot, UsageProviderError> = {
+            AntigravityUsageCommandProvider().read(cancellation: $0)
+        },
+        nextAntigravityProbeDelay: @escaping () -> TimeInterval = {
+            TimeInterval.random(in: 900...1_800)
+        },
+        antigravityProbeQueue: DispatchQueue = DispatchQueue(
+            label: "DockDeck.AntigravityUsageProbe", qos: .utility),
+        defaults: UserDefaults = .standard,
         uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         logger: @escaping (String) -> Void = { _ in },
         initialProviders: [ProviderUsage]? = nil
     ) {
+        let enabled = Set(initialProviders?.map(\.id) ?? UsageProviderID.defaultEnabled)
         let initialProviders = initialProviders ?? UsageProviderID.allCases.map {
             ProviderUsage(
                 id: $0, name: $0.title.uppercased(), windows: [],
                 freshness: .loading, detail: nil)
         }
-        providers = initialProviders
+        enabledProviderIDs = enabled
+        providers = initialProviders.filter { enabled.contains($0.id) }
         providerSnapshots = Dictionary(uniqueKeysWithValues: initialProviders.map { ($0.id, $0) })
         self.codexProvider = codexProvider
         self.claudeProvider = claudeProvider
@@ -179,6 +210,10 @@ final class UsageStore: ObservableObject {
         self.nextClaudeProbeDelay = nextClaudeProbeDelay
         self.claudeProbeTimeout = max(claudeProbeTimeout, 0.01)
         self.claudeProbeQueue = claudeProbeQueue
+        self.antigravityUsage = antigravityUsage
+        self.nextAntigravityProbeDelay = nextAntigravityProbeDelay
+        self.antigravityProbeQueue = antigravityProbeQueue
+        self.defaults = defaults
         self.uptime = uptime
         self.logger = logger
     }
@@ -193,6 +228,7 @@ final class UsageStore: ObservableObject {
             refreshClaudeBridge()
             if claudeRefreshMode == .automatic { requestClaudeProbeWhenAvailable() }
         }
+        requestAntigravityProbe()
 
         scheduleRefreshTimer()
     }
@@ -206,6 +242,12 @@ final class UsageStore: ObservableObject {
                 requestClaudeProbe(force: true, respectsCooldown: true)
             }
         }
+        if enabledProviderIDs.contains(.antigravity) {
+            // A manual refresh is the only way out of the sign-in pause.
+            antigravityProbePaused = false
+            nextAntigravityProbeAt = .distantPast
+            requestAntigravityProbe()
+        }
     }
 
     func refreshPlan(for providerID: UsageProviderID) -> String {
@@ -214,7 +256,16 @@ final class UsageStore: ObservableObject {
             if claudeRefreshMode == .statusLineOnly { return "Updates after a Claude response" }
             if claudeProbeInFlight { return "Refreshing usage" }
         }
-        let timer = providerID == .claude ? claudeProbeTimer : refreshTimer
+        if providerID == .antigravity {
+            if antigravityProbeCancellation != nil { return "Refreshing usage" }
+            if antigravityProbePaused { return "Paused until you refresh" }
+        }
+        let timer: Timer?
+        switch providerID {
+        case .codex: timer = refreshTimer
+        case .claude: timer = claudeProbeTimer
+        case .antigravity: timer = antigravityProbeTimer
+        }
         guard let timer else { return "Waiting for next update" }
         return "Next check about \(timer.fireDate.formatted(date: .omitted, time: .shortened))"
     }
@@ -235,14 +286,17 @@ final class UsageStore: ObservableObject {
         refreshTimer?.invalidate()
         refreshTimer = nil
         cancelClaudeProbe()
+        cancelAntigravityProbe()
         codexProvider.stop()
     }
 
     func setEnabledProviders(_ providerIDs: [UsageProviderID]) {
-        let resolved = Set(providerIDs.isEmpty ? UsageProviderID.allCases : providerIDs)
+        let resolved = Set(providerIDs.isEmpty ? UsageProviderID.defaultEnabled : providerIDs)
         let previous = enabledProviderIDs
         enabledProviderIDs = resolved
         publishProviders()
+        // Turning the provider off and on again is a deliberate retry after signing in.
+        if !resolved.contains(.antigravity) { antigravityProbePaused = false }
 
         guard started else { return }
         if previous.contains(.codex) && !resolved.contains(.codex) {
@@ -257,6 +311,11 @@ final class UsageStore: ObservableObject {
         {
             refreshClaudeBridge()
             if claudeRefreshMode == .automatic { requestClaudeProbeWhenAvailable() }
+        }
+        if previous.contains(.antigravity) && !resolved.contains(.antigravity) {
+            cancelAntigravityProbe()
+        } else if !previous.contains(.antigravity) {
+            requestAntigravityProbe()
         }
     }
 
@@ -288,6 +347,7 @@ final class UsageStore: ObservableObject {
             refreshTimer?.invalidate()
             refreshTimer = nil
             cancelClaudeProbe()
+            cancelAntigravityProbe()
             return
         }
         if enabledProviderIDs.contains(.codex) { codexProvider.refresh() }
@@ -295,6 +355,7 @@ final class UsageStore: ObservableObject {
             refreshClaudeBridge()
             if claudeRefreshMode == .automatic { requestClaudeProbeWhenAvailable() }
         }
+        requestAntigravityProbe()
         scheduleRefreshTimer()
     }
 
@@ -511,6 +572,81 @@ final class UsageStore: ObservableObject {
         claudeProbeTimer = timer
     }
 
+    // A signed-out agy opens its browser sign-in on every run, so an authentication failure
+    // stops background probes (across launches) until the user refreshes or re-enables it.
+    private var antigravityProbePaused: Bool {
+        get { defaults.bool(forKey: Self.antigravityProbePausedKey) }
+        set {
+            if newValue {
+                defaults.set(true, forKey: Self.antigravityProbePausedKey)
+            } else {
+                defaults.removeObject(forKey: Self.antigravityProbePausedKey)
+            }
+        }
+    }
+
+    private func requestAntigravityProbe() {
+        guard started, systemRefreshActive, enabledProviderIDs.contains(.antigravity),
+            antigravityProbeCancellation == nil
+        else { return }
+        guard !antigravityProbePaused else {
+            apply(
+                .failure(.authenticationRequired(AntigravityUsageParser.signInMessage)),
+                providerID: .antigravity)
+            return
+        }
+        // Manual refreshes and cancelled runs still keep launches a minute apart.
+        let wait = max(
+            nextAntigravityProbeAt,
+            lastAntigravityProbeAt.addingTimeInterval(Self.manualProbeMinimumInterval)
+        ).timeIntervalSinceNow
+        guard wait <= 0 else {
+            scheduleAntigravityProbe(after: wait)
+            return
+        }
+        antigravityProbeTimer?.invalidate()
+        antigravityProbeTimer = nil
+        lastAntigravityProbeAt = Date()
+        let generation = antigravityProbeGeneration
+        let cancellation = Progress(totalUnitCount: 1)
+        antigravityProbeCancellation = cancellation
+        antigravityProbeQueue.async { [weak self] in
+            guard let self, !cancellation.isCancelled else { return }
+            let result = self.antigravityUsage(cancellation)
+            DispatchQueue.main.async {
+                guard self.antigravityProbeGeneration == generation else { return }
+                self.antigravityProbeCancellation = nil
+                let delay = self.nextAntigravityProbeDelay()
+                self.nextAntigravityProbeAt = Date(timeIntervalSinceNow: delay)
+                if case .failure(.authenticationRequired) = result {
+                    self.antigravityProbePaused = true
+                } else {
+                    self.scheduleAntigravityProbe(after: delay)
+                }
+                self.apply(result, providerID: .antigravity)
+            }
+        }
+    }
+
+    private func scheduleAntigravityProbe(after delay: TimeInterval) {
+        antigravityProbeTimer?.invalidate()
+        let timer = Timer(timeInterval: max(delay, 0.1), repeats: false) { [weak self] _ in
+            self?.antigravityProbeTimer = nil
+            self?.requestAntigravityProbe()
+        }
+        timer.tolerance = min(delay * 0.05, 30)
+        RunLoop.main.add(timer, forMode: .common)
+        antigravityProbeTimer = timer
+    }
+
+    private func cancelAntigravityProbe() {
+        antigravityProbeCancellation?.cancel()
+        antigravityProbeCancellation = nil
+        antigravityProbeTimer?.invalidate()
+        antigravityProbeTimer = nil
+        antigravityProbeGeneration += 1
+    }
+
     private func apply(
         _ result: Result<UsageProviderSnapshot, UsageProviderError>, providerID: UsageProviderID
     ) {
@@ -528,7 +664,8 @@ final class UsageStore: ObservableObject {
         case .failure(let error):
             let freshness: UsageFreshness
             switch error {
-            case .bridgeNotInstalled, .executableNotFound, .claudeExecutableNotFound:
+            case .bridgeNotInstalled, .executableNotFound, .claudeExecutableNotFound,
+                .antigravityExecutableNotFound:
                 freshness = .setupRequired
             case .authenticationRequired:
                 freshness = .signIn

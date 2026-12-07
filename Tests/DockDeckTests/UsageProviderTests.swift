@@ -33,9 +33,17 @@ final class UsageProviderTests: XCTestCase {
     }
 
     func testSingleUsageWindowUsesSplitHeader() {
-        XCTAssertEqual(UsageResetPlacement.forWindowCount(1), .splitHeader)
-        XCTAssertEqual(UsageResetPlacement.forWindowCount(2), .below)
-        XCTAssertEqual(UsageResetPlacement.forWindowCount(3), .below)
+        // Two provider rows in the default 59 pt panel are 25.5 pt tall.
+        XCTAssertEqual(UsageResetPlacement.resolved(windowCount: 1, rowHeight: 25.5), .splitHeader)
+        XCTAssertEqual(UsageResetPlacement.resolved(windowCount: 2, rowHeight: 25.5), .below)
+        XCTAssertEqual(UsageResetPlacement.resolved(windowCount: 3, rowHeight: 25.5), .below)
+    }
+
+    func testShortUsageRowsMoveOrDropTheResetLine() {
+        // Three provider rows in the same panel are about 16 pt tall.
+        XCTAssertEqual(UsageResetPlacement.resolved(windowCount: 1, rowHeight: 16.3), .inline)
+        XCTAssertEqual(UsageResetPlacement.resolved(windowCount: 2, rowHeight: 16.3), .inline)
+        XCTAssertEqual(UsageResetPlacement.resolved(windowCount: 3, rowHeight: 16.3), .hidden)
     }
 
     func testUsageProviderMarkAssetsMatchOfficialVariants() {
@@ -51,6 +59,8 @@ final class UsageProviderTests: XCTestCase {
         XCTAssertNotNil(UsageProviderMarkAsset.image(for: .codex, dark: true))
         XCTAssertNotNil(UsageProviderMarkAsset.image(for: .codex, dark: false))
         XCTAssertNotNil(UsageProviderMarkAsset.image(for: .claude, dark: true))
+        // Antigravity has no bundled mark; it falls back to the app icon or a letter.
+        XCTAssertNil(UsageProviderMarkAsset.resourceName(for: .antigravity, dark: true))
     }
 
     func testUsageProviderMarkStateSeparatesStaleAndDisconnected() {
@@ -79,6 +89,14 @@ final class UsageProviderTests: XCTestCase {
         XCTAssertEqual(
             UsageResetFormatter.compactString(for: nil, now: now, calendar: calendar),
             "--")
+        XCTAssertEqual(
+            UsageResetFormatter.compactString(
+                for: sameDay, now: now, calendar: calendar, short: true),
+            "18:05")
+        XCTAssertEqual(
+            UsageResetFormatter.compactString(
+                for: nextDay, now: now, calendar: calendar, short: true),
+            "9/3")
     }
 
     func testUsageStorePublishesOnlySelectedProvidersBeforeStarting() {

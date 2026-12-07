@@ -4,6 +4,34 @@ DockDeck is a pre-1.0 project. Public binaries are technical previews until a
 Developer ID-signed and notarized build is available. The root `VERSION` file is
 the single source of truth for the app's three-part version.
 
+## 0.1.7 preview integration
+
+This preview collects the changes merged since `v0.1.6-preview.1`:
+[#56](https://github.com/bangwol/DockDeck/pull/56) and
+[#61](https://github.com/bangwol/DockDeck/pull/61).
+
+- Decks fold as the Dock expands instead of hiding. Each side shrinks
+  independently from a full panel to an 84 pt status capsule and a 28 pt edge
+  tab, then expands when room returns. Folded controls open module details or
+  restore the existing terminal session.
+- Usage adds an opt-in [Antigravity](modules/usage.md#antigravity) provider.
+  When enabled, DockDeck runs the installed official CLI in headless mode and
+  shows the Gemini 5-hour and weekly limits, plus third-party limits once they
+  are used. DockDeck never reads Antigravity credentials.
+- Usage rows adapt when three providers share the panel, and
+  **Settings → Usage → Layout** adds a Columns layout with one provider per
+  column. Rows remains the default.
+
+CodeQL steps use version `4.39.3`. Toolchain and platform requirements are
+unchanged from 0.1.6: source builds require Xcode 26.6 or later, the app
+supports macOS 13 or later, and the preview includes native Apple silicon and
+Intel binaries.
+
+The public preview tag is `v0.1.7-preview.1`. See the
+[GitHub Release](https://github.com/bangwol/DockDeck/releases/tag/v0.1.7-preview.1)
+for `DockDeck-0.1.7-macos-universal-unsigned.zip`, its checksum, and the changes
+since the previous public preview. The app remains ad-hoc signed and unnotarized.
+
 ## 0.1.6 preview integration
 
 This preview collects the fixes merged since `v0.1.5-preview.1`, including

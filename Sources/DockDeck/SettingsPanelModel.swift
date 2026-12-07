@@ -352,6 +352,11 @@ final class SettingsPanelModel: ObservableObject {
         onChange?(.usage(.textColor(value)))
     }
 
+    func setUsageLayout(_ value: UsageLayout) {
+        updateValues { $0.usage.layout = value }
+        onChange?(.usage(.layout(value)))
+    }
+
     func setUsageShowsPace(_ value: Bool) {
         updateValues { $0.usage.showsPace = value }
         onChange?(.usage(.showsPace(value)))
