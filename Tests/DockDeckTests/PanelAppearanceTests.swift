@@ -33,6 +33,16 @@ final class PanelAppearanceTests: XCTestCase {
                 XCTAssertEqual(delegate.linkRequest?.link, request.link)
                 XCTAssertEqual(delegate.linkRequest?.params, request.params)
                 XCTAssertEqual(delegate.linkRequest?.isExplicit, request.isExplicit)
+
+                let report = Terminal.ProgressReport(state: .set, progress: 50)
+                terminal.terminalDelegate?.progressReport(source: terminal, report: report)
+                terminal.terminalDelegate?.notification(source: terminal, title: "Build", body: "Done")
+                terminal.terminalDelegate?.bell(source: terminal, style: .visual)
+                terminal.terminalDelegate?.selectionFinished(source: terminal)
+                XCTAssertEqual(delegate.progress, report)
+                XCTAssertEqual(delegate.notificationText, ["Build", "Done"])
+                XCTAssertEqual(delegate.bellStyle, .visual)
+                XCTAssertTrue(delegate.didFinishSelection)
             }
         }
     }
@@ -1721,6 +1731,10 @@ private final class ClipboardTestDelegate: TerminalViewDelegate {
     var readCount = 0
     var copiedData: Data?
     var linkRequest: TerminalLinkRequest?
+    var progress: Terminal.ProgressReport?
+    var notificationText: [String]?
+    var bellStyle: BellStyle?
+    var didFinishSelection = false
 
     init(copied: XCTestExpectation, input: XCTestExpectation) {
         self.copied = copied
@@ -1744,6 +1758,16 @@ private final class ClipboardTestDelegate: TerminalViewDelegate {
     func requestOpenLink(source: TerminalView, request: TerminalLinkRequest) {
         linkRequest = request
     }
+
+    func progressReport(source: TerminalView, report: Terminal.ProgressReport) { progress = report }
+
+    func notification(source: TerminalView, title: String, body: String) {
+        notificationText = [title, body]
+    }
+
+    func bell(source: TerminalView, style: BellStyle) { bellStyle = style }
+
+    func selectionFinished(source: TerminalView) { didFinishSelection = true }
 
     func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {}
     func setTerminalTitle(source: TerminalView, title: String) {}
