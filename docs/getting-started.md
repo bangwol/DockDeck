@@ -166,9 +166,8 @@ test that module with `./scripts/install.sh`, not `swift run DockDeck`.
 
 ## Development verification
 
-Regular CI and preview packaging use macOS 26 with Xcode 26.6. SwiftTerm 1.99.2
-does not compile with the Swift 6.2 toolchain in Xcode 26.3. The app's minimum
-runtime remains macOS 13; newer build tools are needed only on the build machine.
+Regular CI and preview packaging use macOS 26 with Xcode 26.6.
+The built app runs on macOS 13 or later.
 Scheduled and manual CI runs also check the `xcode-27` preview runner.
 Preview images change over time; consult each run's OS and Xcode versions
 and also verify the installed app's interactions on macOS 27.

@@ -7,7 +7,7 @@ import XCTest
 
 final class PanelAppearanceTests: XCTestCase {
     @MainActor
-    func testTerminalClipboardQueriesAreBlockedWhileCopyAndInputStillWork() {
+    func testTerminalClipboardGuardBlocksReadsAndForwardsOtherCallbacks() {
         for protected in [false, true] {
             let terminal = TerminalView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
             let copied = expectation(description: "OSC 52 copy: \(protected)")
@@ -26,6 +26,23 @@ final class PanelAppearanceTests: XCTestCase {
 
                 terminal.send(txt: "explicit input")
                 wait(for: [input], timeout: 1)
+
+                let request = TerminalLinkRequest(
+                    link: "https://example.com/guide", params: ["id": "guide"], isExplicit: true)
+                terminal.terminalDelegate?.requestOpenLink(source: terminal, request: request)
+                XCTAssertEqual(delegate.linkRequest?.link, request.link)
+                XCTAssertEqual(delegate.linkRequest?.params, request.params)
+                XCTAssertEqual(delegate.linkRequest?.isExplicit, request.isExplicit)
+
+                let report = Terminal.ProgressReport(state: .set, progress: 50)
+                terminal.terminalDelegate?.progressReport(source: terminal, report: report)
+                terminal.terminalDelegate?.notification(source: terminal, title: "Build", body: "Done")
+                terminal.terminalDelegate?.bell(source: terminal, style: .visual)
+                terminal.terminalDelegate?.selectionFinished(source: terminal)
+                XCTAssertEqual(delegate.progress, report)
+                XCTAssertEqual(delegate.notificationText, ["Build", "Done"])
+                XCTAssertEqual(delegate.bellStyle, .visual)
+                XCTAssertTrue(delegate.didFinishSelection)
             }
         }
     }
@@ -1713,6 +1730,11 @@ private final class ClipboardTestDelegate: TerminalViewDelegate {
     let input: XCTestExpectation
     var readCount = 0
     var copiedData: Data?
+    var linkRequest: TerminalLinkRequest?
+    var progress: Terminal.ProgressReport?
+    var notificationText: [String]?
+    var bellStyle: BellStyle?
+    var didFinishSelection = false
 
     init(copied: XCTestExpectation, input: XCTestExpectation) {
         self.copied = copied
@@ -1732,6 +1754,20 @@ private final class ClipboardTestDelegate: TerminalViewDelegate {
     func send(source: TerminalView, data: ArraySlice<UInt8>) {
         if String(decoding: data, as: UTF8.self) == "explicit input" { input.fulfill() }
     }
+
+    func requestOpenLink(source: TerminalView, request: TerminalLinkRequest) {
+        linkRequest = request
+    }
+
+    func progressReport(source: TerminalView, report: Terminal.ProgressReport) { progress = report }
+
+    func notification(source: TerminalView, title: String, body: String) {
+        notificationText = [title, body]
+    }
+
+    func bell(source: TerminalView, style: BellStyle) { bellStyle = style }
+
+    func selectionFinished(source: TerminalView) { didFinishSelection = true }
 
     func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {}
     func setTerminalTitle(source: TerminalView, title: String) {}

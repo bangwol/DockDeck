@@ -262,11 +262,27 @@ final class TerminalClipboardGuard: TerminalViewDelegate {
         forwarding?.rangeChanged(source: source, startY: startY, endY: endY)
     }
 
-    func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
-        forwarding?.requestOpenLink(source: source, link: link, params: params)
+    func requestOpenLink(source: TerminalView, request: TerminalLinkRequest) {
+        forwarding?.requestOpenLink(source: source, request: request)
     }
 
     func bell(source: TerminalView) { forwarding?.bell(source: source) }
+
+    func bell(source: TerminalView, style: BellStyle) {
+        forwarding?.bell(source: source, style: style)
+    }
+
+    func selectionFinished(source: TerminalView) {
+        forwarding?.selectionFinished(source: source)
+    }
+
+    func progressReport(source: TerminalView, report: Terminal.ProgressReport) {
+        forwarding?.progressReport(source: source, report: report)
+    }
+
+    func notification(source: TerminalView, title: String, body: String) {
+        forwarding?.notification(source: source, title: title, body: body)
+    }
 
     func iTermContent(source: TerminalView, content: ArraySlice<UInt8>) {
         forwarding?.iTermContent(source: source, content: content)
