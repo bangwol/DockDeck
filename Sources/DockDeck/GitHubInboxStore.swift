@@ -306,7 +306,7 @@ final class GitHubInboxClient: GitHubInboxReading {
             if probe.headers["link"]?.contains("rel=\"next\"") == true {
                 notifications = try requestNotifications(
                     gh: gh, arguments: ["api", "--paginate", "--slurp"] + notificationArguments,
-                    cacheKey: "inbox", cancellation: cancellation)
+                    cancellation: cancellation)
             } else {
                 notifications = probe.body
             }
@@ -355,14 +355,14 @@ final class GitHubInboxClient: GitHubInboxReading {
     }
 
     private func requestNotifications(
-        gh: URL, arguments: [String], cacheKey: String? = nil,
+        gh: URL, arguments: [String],
         allowedExitStatuses: Set<Int32> = [0], cancellation: Progress?
     ) throws -> Data {
         do {
             return try broker.run(
                 executableURL: gh, arguments: arguments,
                 currentDirectoryURL: FileManager.default.homeDirectoryForCurrentUser,
-                environment: Self.environment, cacheKey: cacheKey, cacheDuration: 30,
+                environment: Self.environment,
                 allowedExitStatuses: allowedExitStatuses, cancellation: cancellation)
         } catch BoundedProcessError.cancelled {
             throw BoundedProcessError.cancelled

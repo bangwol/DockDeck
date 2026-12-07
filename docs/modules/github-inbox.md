@@ -55,11 +55,10 @@ counts, Actions results, and command output stay in memory and are discarded.
 Titles, repository names, reasons, and timestamps are bounded before they enter
 the panel model.
 
-Project Pulse and GitHub Inbox share a serialized `gh` request broker. Brief
-successful-result caching coalesces duplicate repository, activity, workflow,
-and inbox requests when both modules refresh together; it does not add a second
-credential store or background service. Conditional-request validators and the
-last parsed notification page exist only for the lifetime of the app process.
+Project Pulse and GitHub Inbox share a serialized `gh` request broker with
+short-lived caches for repository, activity, and Actions queries. The inbox
+reuses notification pages only when GitHub returns `304 Not Modified`.
+A changed inbox fetches fresh pages, including during a manual refresh.
 
 Disabling the module stops its timer and cancels its in-flight GitHub CLI call.
 Queued calls are also cancelled, and late results are discarded. Hidden polling

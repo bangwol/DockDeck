@@ -176,6 +176,30 @@ final class GitHubInboxTests: XCTestCase {
         }
     }
 
+    func testPaginatedRefreshCachesTheBodyForTheNewValidator() throws {
+        let cli = try makeCLI(#"""
+            if [ "$2" = "--paginate" ]; then
+                printf '[[{"reason":"mention","subject":{"title":"%s"}}]]' "$(cat version)"
+                exit 0
+            fi
+            case "$*" in
+                *'If-None-Match: "second"'*)
+                    printf 'HTTP/2.0 304 Not Modified\r\n\r\n'
+                    exit 1 ;;
+                *'If-None-Match: "first"'*) version=second ;;
+                *) version=first ;;
+            esac
+            echo "$version" > version
+            printf 'HTTP/2.0 200 OK\r\nETag: "%s"\r\nLink: <https://api.github.com/notifications?page=2>; rel="next"\r\n\r\n[]' "$version"
+            """#)
+        defer { try? FileManager.default.removeItem(at: cli.deletingLastPathComponent()) }
+        let client = GitHubInboxClient(broker: GitHubCLIRequestBroker(), executableLocator: { cli })
+        for title in ["first", "second", "second"] {
+            let snapshot = try client.read(configuration: .init(), now: Date())
+            XCTAssertEqual(snapshot.entries.first?.title, title)
+        }
+    }
+
     func testNotificationFailuresExplainMalformedAndOversizedResponses() throws {
         let oversized = "/bin/dd if=/dev/zero bs=1048576 count=2 2>/dev/null"
         let paginated = #"""
