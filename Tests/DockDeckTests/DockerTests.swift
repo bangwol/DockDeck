@@ -6,6 +6,59 @@ import XCTest
 @testable import DockDeck
 
 final class DockerTests: XCTestCase {
+    func testDockerQueriesPinTheInspectedLocalSocketAndRejectRemoteContexts() throws {
+        let manager = FileManager.default
+        let home = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try manager.createDirectory(at: home, withIntermediateDirectories: false)
+        defer { try? manager.removeItem(at: home) }
+        let docker = home.appendingPathComponent("docker")
+        let endpointFile = home.appendingPathComponent("endpoint")
+        let trace = home.appendingPathComponent("queries")
+        let script = #"""
+            #!/bin/sh
+            set -eu
+            if [ "$1" = context ]; then
+                test "$*" = 'context inspect --format {{.Endpoints.docker.Host}}'
+                test "$DOCKER_CONFIG" = "$HOME/config" && test "$DOCKER_CONTEXT" = named || exit 1
+                cat "$HOME/endpoint"
+                echo ssh://changed.invalid > "$HOME/endpoint"
+                exit 0
+            fi
+            echo "$*" >> "$HOME/queries"
+            test "$1" = --config && test "$2" = /var/empty && test "$3" = --host || exit 1
+            test -z "${DOCKER_HOST-}${DOCKER_CONTEXT-}${DOCKER_CONFIG-}${DOCKER_CUSTOM_HEADERS-}" || exit 1
+            case "$5" in
+                ps) echo '{"State":"running","Status":"healthy"}' ;;
+                stats) echo '{"ID":"fake","Name":"fixture","CPUPerc":"1%","MemUsage":"1MiB / 2MiB"}' ;;
+                *) exit 1 ;;
+            esac
+            """#
+        try script.write(to: docker, atomically: true, encoding: .utf8)
+        try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: docker.path)
+        let client = DockerClient(environment: [
+            "DOCKDECK_DOCKER_PATH": docker.path, "HOME": home.path,
+            "DOCKER_HOST": "tcp://unused.invalid:2375", "DOCKER_CONTEXT": "named",
+            "DOCKER_CONFIG": home.appendingPathComponent("config").path, "DOCKER_CUSTOM_HEADERS": "X-Fixture=1",
+        ])
+        for endpoint in ["ssh://remote.invalid", "tcp://127.0.0.1:2375", "unix://relative", "unix:///"] {
+            try endpoint.write(to: endpointFile, atomically: true, encoding: .utf8)
+            XCTAssertThrowsError(try client.read(now: Date())) {
+                guard case DockerError.localSocketRequired = $0 else { return XCTFail("Unexpected error: \($0)") }
+            }
+            XCTAssertFalse(manager.fileExists(atPath: trace.path))
+        }
+        for endpoint in ["unix:///var/run/docker.sock", "unix:///Users/test/.docker/run/docker.sock",
+            "unix:///Users/test/.colima/work/docker.sock"] {
+            try (endpoint + "\n").write(to: endpointFile, atomically: true, encoding: .utf8)
+            let snapshot = try client.read(now: Date())
+            XCTAssertEqual(snapshot.containers.map(\.name), ["fixture"])
+            let prefix = "--config /var/empty --host \(endpoint) "
+            XCTAssertEqual(try String(contentsOf: trace, encoding: .utf8).components(separatedBy: "\n"),
+                [prefix + "ps -a --format {{json .}}", prefix + "stats --no-stream --format {{json .}}", ""])
+            try manager.removeItem(at: trace)
+        }
+    }
+
     func testContainerMetricsAreSortedBoundedAndIncludedInTotals() throws {
         let lines = (0..<60).map { index in
             "{\"ID\":\"id-\(index)\",\"Name\":\"worker-\(index)\",\"CPUPerc\":\"\(index)%\",\"MemUsage\":\"1MiB / 1GiB\"}"

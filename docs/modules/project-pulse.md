@@ -58,10 +58,17 @@ settings. See GitHub's
 
 ## Commands and boundaries
 
+Background Git queries run in a read-only macOS sandbox with child processes
+and network access blocked. Status skips submodule changes and disables Git
+hooks and the filesystem monitor. Repositories that require external helpers
+may have incomplete status or report an error. Optional local Actions lookups
+use a GitHub HTTPS or SSH `origin` and pass its repository name explicitly to
+`gh` outside the selected directory.
+
 Local status uses the system `git` executable with:
 
 ```text
-git -C <selected-folder> status --porcelain=v2 --branch -z --untracked-files=normal
+git status --porcelain=v2 --branch -z --untracked-files=normal --ignore-submodules=all
 ```
 
 For the GitHub Repository view, DockDeck asks the authenticated CLI for accessible
@@ -78,7 +85,7 @@ When Actions is enabled, DockDeck runs this non-interactively. The remote source
 adds `--repo owner/repository`:
 
 ```text
-gh run list [--repo owner/repository] --limit 1 --json status,conclusion,name,displayTitle
+gh run list --repo owner/repository --limit 1 --json status,conclusion,name,displayTitle
 ```
 
 Commands have an eight-second timeout and a 1 MiB output cap. GitHub CLI prompts
@@ -88,9 +95,10 @@ and pagers are disabled. DockDeck never starts an authentication flow; use
 authentication to REST and GraphQL requests.
 
 An unavailable CLI or local remote produces a neutral **Actions unavailable**
-state without affecting local Git status. A signed-out account, inaccessible
-remote repository, or network failure leaves the last remote snapshot visible
-with an error state until a later refresh succeeds.
+state without affecting local Git status. Each GitHub refresh uses the current
+CLI session. A failed repository or activity request clears the previous GitHub
+results and shows an error. Opening or reloading the repository picker queries
+the repositories accessible to the current account.
 
 ## Privacy and power
 
@@ -111,6 +119,6 @@ always requests an immediate refresh.
 Save up to three configured projects under **Saved Projects**. Choose one there
 or from the detail window to restore its source, repository and polling options.
 Only the selected project is refreshed. Switching discards late responses from
-the previous selection and reuses the existing GitHub request broker/cache.
+the previous selection.
 Saved local paths and GitHub repository names remain in local preferences;
 removing a favorite does not remove a repository or alter the current selection.

@@ -211,7 +211,8 @@ Automatic probes use:
 ~/Library/Application Support/DockDeck/ClaudeProbe
 ```
 
-Both directories use `0700` permissions; the bridge cache uses `0600`.
+New private directories use `0700` permissions. The bridge writes its cache with
+`0600` and preserves the permissions of an existing parent directory.
 Automatic mode creates a unique Claude session ID and removes only that exact
 probe transcript from Claude Code's local session directory after exit. Captured
 output is limited to 256 KiB, kept in memory, and never logged or saved by
@@ -250,7 +251,7 @@ For a source checkout, verify the installed CLI through DockDeck's actual captur
 and parser without changing the status-line configuration:
 
 ```bash
-DOCKDECK_LIVE_CLAUDE_USAGE=1 swift test --build-system native -c release \
+DOCKDECK_LIVE_CLAUDE_USAGE=1 ./scripts/swiftpm.sh test --build-system native -c release \
   -Xswiftc -warnings-as-errors --filter UsageProviderTests.testLiveClaudeUsageWhenRequested
 ```
 

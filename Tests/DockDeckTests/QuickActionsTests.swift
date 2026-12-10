@@ -40,6 +40,34 @@ final class QuickActionsTests: XCTestCase {
         XCTAssertNoThrow(try corrupt.save([action]))
     }
 
+    func testSecretWebActionsAreRejectedAndLegacyDataIsPreservedUntilSave() throws {
+        let suite = "DockDeckTests.actions." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let safe = QuickAction(name: "Docs", kind: .webpage, target: "https://example.com/docs?lang=en#intro")
+        let store = QuickActionStore(defaults: defaults)
+        try store.save([safe])
+        let original = try XCTUnwrap(defaults.data(forKey: QuickActionStore.preferenceKey))
+        for suffix in ["?api_key=fixture", "?X-Amz-Signature=fixture", "#state=abc&access%5Ftoken=fixture"] {
+            let sensitive = QuickAction(name: "Legacy", kind: .webpage, target: "https://example.com/" + suffix)
+            XCTAssertThrowsError(try store.save([safe, sensitive]))
+            XCTAssertEqual(defaults.data(forKey: QuickActionStore.preferenceKey), original)
+            XCTAssertEqual(store.actions, [safe])
+
+            let legacy = try JSONEncoder().encode([safe, sensitive])
+            defaults.set(legacy, forKey: QuickActionStore.preferenceKey)
+            let restored = QuickActionStore(defaults: defaults)
+            XCTAssertEqual(restored.actions, [safe])
+            XCTAssertNotNil(restored.error)
+            XCTAssertEqual(defaults.data(forKey: QuickActionStore.preferenceKey), legacy)
+            try restored.save(restored.actions)
+            let rewritten = try XCTUnwrap(defaults.data(forKey: QuickActionStore.preferenceKey))
+            XCTAssertEqual(try JSONDecoder().decode([QuickAction].self, from: rewritten), [safe])
+            XCTAssertNil(QuickActionStore(defaults: defaults).error)
+            defaults.set(original, forKey: QuickActionStore.preferenceKey)
+        }
+    }
+
     func testLaunchDebounceUsesMonotonicTimeAndInFlightState() {
         XCTAssertTrue(QuickActionLaunchPolicy.allows(now: 1, last: nil, running: false))
         XCTAssertFalse(QuickActionLaunchPolicy.allows(now: 1.2, last: 1, running: false))

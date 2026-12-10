@@ -4,6 +4,25 @@ import XCTest
 @testable import DockDeckClaudeBridge
 
 final class ClaudeBridgeTests: XCTestCase {
+    func testCacheReplacementIsPrivateAndPreservesExistingDirectoryPermissions() throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? files.removeItem(at: root) }
+        try files.createDirectory(at: root, withIntermediateDirectories: false)
+        try files.setAttributes([.posixPermissions: 0o750], ofItemAtPath: root.path)
+        func mode(_ url: URL) throws -> Int? {
+            (try files.attributesOfItem(atPath: url.path)[.posixPermissions] as? NSNumber)?.intValue
+        }
+        for parent in [root, root.appendingPathComponent("new-private-directory")] {
+            let cache = parent.appendingPathComponent("usage.json")
+            try ClaudeBridgeRuntime.writeCache(Data("first".utf8), to: cache)
+            try ClaudeBridgeRuntime.writeCache(Data("second".utf8), to: cache)
+            XCTAssertEqual(try mode(parent), parent == root ? 0o750 : 0o700)
+            XCTAssertEqual(try mode(cache), 0o600)
+            XCTAssertEqual(try Data(contentsOf: cache), Data("second".utf8))
+        }
+    }
+
     func testInputReaderBoundsReadsBeforeRejectingOversizedInput() throws {
         let limit = ClaudeBridgeRuntime.maximumInputBytes
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

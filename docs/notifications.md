@@ -26,6 +26,7 @@ DockDeck evaluates rules from the module values already in memory. It does not
 create a second network request or upload notification content. Pending events
 observed while macOS authorization is still being resolved are de-duplicated;
 they are discarded if permission is denied or notifications are switched off.
+Switching off an individual rule also discards its pending alerts.
 
 Notification previews can contain provider names, quota values and reset times,
 configured service names, or battery percentage. Control preview visibility in

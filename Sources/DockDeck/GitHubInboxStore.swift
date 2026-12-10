@@ -115,6 +115,7 @@ enum GitHubInboxStatus: Equatable {
 enum GitHubInboxError: LocalizedError {
     case cliUnavailable
     case requestFailed
+    case accessDenied
     case requestTimedOut
     case outputTooLarge
     case invalidOutput
@@ -123,6 +124,7 @@ enum GitHubInboxError: LocalizedError {
         switch self {
         case .cliUnavailable: "Install and sign in to GitHub CLI"
         case .requestFailed: "GitHub account check failed"
+        case .accessDenied: "GitHub Inbox access denied"
         case .requestTimedOut: "GitHub notification check timed out"
         case .outputTooLarge: "GitHub notification response exceeded its size limit"
         case .invalidOutput: "GitHub returned an invalid response"
@@ -258,8 +260,6 @@ final class GitHubInboxClient: GitHubInboxReading {
         "PAGER": "cat",
     ]
     private let lock = NSLock()
-    private var validatorHeader: String?
-    private var cachedNotifications: Data?
     private var storedMinimumPollInterval: TimeInterval = 0
     private let broker: GitHubCLIRequestBroker
     private let executableLocator: () -> URL?
@@ -286,41 +286,22 @@ final class GitHubInboxClient: GitHubInboxReading {
             "-X", "GET", "notifications",
             "-f", "all=false", "-f", "participating=false", "-F", "per_page=50",
         ]
-        var arguments = ["api", "--include"] + notificationArguments
-        if let validatorHeader = lock.withLock({ validatorHeader }) {
-            arguments.append(contentsOf: ["-H", validatorHeader])
-        }
         let output = try requestNotifications(
-            gh: gh, arguments: arguments, allowedExitStatuses: [0, 1], cancellation: cancellation)
-        // gh uses exit 1 for HTTP 304 as well as failures before an HTTP response arrives.
+            gh: gh, arguments: ["api", "--include"] + notificationArguments,
+            allowedExitStatuses: [0, 1], cancellation: cancellation)
         guard !output.isEmpty else { throw GitHubInboxError.requestFailed }
         let probe = try GitHubIncludedResponseParser.parse(output)
         updateMinimumPollInterval(probe)
-        let nextValidatorHeader = conditionalHeader(from: probe)
+        if probe.statusCode == 401 || probe.statusCode == 403 { throw GitHubInboxError.accessDenied }
+        guard probe.statusCode == 200 else { throw GitHubInboxError.requestFailed }
 
         let notifications: Data
-        let cachesNotifications: Bool
-        switch probe.statusCode {
-        case 200:
-            cachesNotifications = true
-            if probe.headers["link"]?.contains("rel=\"next\"") == true {
-                notifications = try requestNotifications(
-                    gh: gh, arguments: ["api", "--paginate", "--slurp"] + notificationArguments,
-                    cancellation: cancellation)
-            } else {
-                notifications = probe.body
-            }
-        case 304:
-            cachesNotifications = false
-            guard let cached = lock.withLock({ cachedNotifications }) else {
-                throw GitHubInboxError.invalidOutput
-            }
-            notifications = cached
-            if let nextValidatorHeader {
-                lock.withLock { validatorHeader = nextValidatorHeader }
-            }
-        default:
-            throw GitHubInboxError.requestFailed
+        if probe.headers["link"]?.contains("rel=\"next\"") == true {
+            notifications = try requestNotifications(
+                gh: gh, arguments: ["api", "--paginate", "--slurp"] + notificationArguments,
+                cancellation: cancellation)
+        } else {
+            notifications = probe.body
         }
 
         let repository = configuration.normalized().actionsRepository
@@ -345,12 +326,6 @@ final class GitHubInboxClient: GitHubInboxReading {
             notifications, failedRuns: failedRuns, repository: repository, observedAt: now,
             actionsError: actionsError)
         if cancellation?.isCancelled == true { throw BoundedProcessError.cancelled }
-        if cachesNotifications {
-            lock.withLock {
-                cachedNotifications = notifications
-                validatorHeader = nextValidatorHeader
-            }
-        }
         return snapshot
     }
 
@@ -385,23 +360,6 @@ final class GitHubInboxClient: GitHubInboxReading {
         }
     }
 
-    private func conditionalHeader(from response: GitHubIncludedResponse) -> String? {
-        if let lastModified = safeHeaderValue(response.headers["last-modified"]) {
-            return "If-Modified-Since: \(lastModified)"
-        }
-        if let etag = safeHeaderValue(response.headers["etag"]) {
-            return "If-None-Match: \(etag)"
-        }
-        return nil
-    }
-
-    private func safeHeaderValue(_ value: String?) -> String? {
-        guard let value, !value.isEmpty, value.count <= 512,
-            !value.contains("\r"), !value.contains("\n")
-        else { return nil }
-        return value
-    }
-
     private func readFailedRuns(gh: URL, repository: String, now: Date, cancellation: Progress?) throws -> Int {
         let output = try broker.run(
             executableURL: gh,
@@ -411,7 +369,7 @@ final class GitHubInboxClient: GitHubInboxReading {
             ],
             currentDirectoryURL: FileManager.default.homeDirectoryForCurrentUser,
             environment: Self.environment,
-            cacheKey: "failed-runs:\(repository)", cacheDuration: 30, cancellation: cancellation)
+            cancellation: cancellation)
         return try GitHubInboxParser.parseFailedRuns(
             output, since: now.addingTimeInterval(-7 * 24 * 60 * 60))
     }
@@ -462,11 +420,17 @@ final class GitHubInboxStore: ObservableObject {
         requestID = nil
         timer?.invalidate()
         timer = nil
+        snapshot = nil
+        status = .loading
     }
 
     func updateConfiguration(_ configuration: GitHubInboxConfiguration) {
         let configuration = configuration.normalized()
         guard self.configuration != configuration else { return }
+        if self.configuration.actionsRepository != configuration.actionsRepository {
+            snapshot = nil
+            status = .loading
+        }
         self.configuration = configuration
         generation += 1
         activeCancellation?.cancel()
@@ -517,6 +481,7 @@ final class GitHubInboxStore: ObservableObject {
                     self.status = .ready
                     self.scheduleTimer()
                 case .failure(let error):
+                    self.snapshot = nil
                     self.status = .unavailable(
                         (error as? LocalizedError)?.errorDescription
                             ?? "GitHub account check failed")

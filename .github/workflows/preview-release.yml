@@ -6,10 +6,7 @@ on:
     tags:
       - "v*.*.*-preview.*"
 
-permissions:
-  contents: write
-  id-token: write
-  attestations: write
+permissions: {}
 
 concurrency:
   group: preview-release-${{ github.ref }}
@@ -17,6 +14,12 @@ concurrency:
 
 jobs:
   build:
+    permissions:
+      contents: read
+    outputs:
+      artifact: ${{ steps.metadata.outputs.artifact }}
+      digest: ${{ steps.verify.outputs.digest }}
+      upload-id: ${{ steps.upload.outputs.artifact-id }}
     runs-on: macos-26
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
@@ -37,7 +40,7 @@ jobs:
             exit 1
           fi
           if [ "$GITHUB_REF_TYPE" = "tag" ] \
-              && [[ ! "$GITHUB_REF_NAME" =~ ^v${version}-preview\.[0-9]+$ ]]; then
+              && [[ ! "$GITHUB_REF_NAME" =~ ^v"${version}"-preview\.[0-9]+$ ]]; then
             echo "Tag must match v${version}-preview.N." >&2
             exit 1
           fi
@@ -47,12 +50,13 @@ jobs:
           echo "checksum=$artifact.sha256" >> "$GITHUB_OUTPUT"
 
       - name: Test release build with warnings as errors
-        run: swift test --build-system native -c release -Xswiftc -warnings-as-errors
+        run: ./scripts/swiftpm.sh test --build-system native -c release -Xswiftc -warnings-as-errors
 
       - name: Build unsigned preview
         run: ./scripts/package.sh
 
       - name: Verify unsigned preview
+        id: verify
         env:
           ARTIFACT: ${{ steps.metadata.outputs.artifact }}
           CHECKSUM: ${{ steps.metadata.outputs.checksum }}
@@ -61,6 +65,8 @@ jobs:
           test -f "$ARTIFACT"
           test -f "$CHECKSUM"
           shasum -a 256 -c "$CHECKSUM"
+          digest="$(shasum -a 256 "$ARTIFACT")"
+          echo "digest=${digest%% *}" >> "$GITHUB_OUTPUT"
           codesign --verify --deep --strict .build/release-dist/DockDeck.app
           # Drain codesign output to avoid SIGPIPE under pipefail.
           codesign -dvvv .build/release-dist/DockDeck.app 2>&1 \
@@ -70,13 +76,8 @@ jobs:
           test "$(plutil -extract 'com\.apple\.security\.automation\.apple-events' raw -expect bool \
             "$RUNNER_TEMP/preview-entitlements.plist")" = true
 
-      - name: Attest preview provenance
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: ${{ steps.metadata.outputs.artifact }}
-
-      - name: Upload manual-run artifact
-        if: github.event_name == 'workflow_dispatch'
+      - name: Upload verified preview
+        id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dockdeck-${{ steps.metadata.outputs.version }}-unsigned-preview
@@ -86,16 +87,52 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  attest:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Attest preview provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ needs.build.outputs.artifact }}
+          subject-digest: sha256:${{ needs.build.outputs.digest }}
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [build, attest]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download this run's verified preview
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.upload-id }}
+          path: preview
+          merge-multiple: true
+
       - name: Publish tagged preview
-        if: github.ref_type == 'tag'
+        working-directory: preview
         env:
           GH_TOKEN: ${{ github.token }}
-          ARTIFACT: ${{ steps.metadata.outputs.artifact }}
-          CHECKSUM: ${{ steps.metadata.outputs.checksum }}
-          VERSION: ${{ steps.metadata.outputs.version }}
+          EXPECTED_DIGEST: ${{ needs.build.outputs.digest }}
         run: |
-          gh release create "$GITHUB_REF_NAME" "$ARTIFACT" "$CHECKSUM" \
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)-preview\.[0-9]+$ ]]
+          version="${BASH_REMATCH[1]}"
+          artifact="DockDeck-${version}-macos-universal-unsigned.zip"
+          [[ -f "$artifact" && ! -L "$artifact" ]]
+          [[ -f "$artifact.sha256" && ! -L "$artifact.sha256" ]]
+          [[ "$EXPECTED_DIGEST" =~ ^[a-f0-9]{64}$ ]]
+          printf '%s  %s\n' "$EXPECTED_DIGEST" "$artifact" | cmp - "$artifact.sha256"
+          sha256sum --check "$artifact.sha256"
+          gh release create "$GITHUB_REF_NAME" "$artifact" "$artifact.sha256" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag \
             --prerelease \
             --generate-notes \
-            --title "DockDeck $VERSION Preview" \
+            --title "DockDeck $version Preview" \
             --notes "Unsigned technical preview. Installing from source with ./scripts/install.sh is recommended. The attached app is ad-hoc signed and not notarized, so macOS requires manual approval."

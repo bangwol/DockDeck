@@ -40,12 +40,14 @@ enum DockerStatus: Equatable {
 enum DockerError: LocalizedError {
     case cliUnavailable
     case daemonUnavailable
+    case localSocketRequired
     case invalidOutput
 
     var errorDescription: String? {
         switch self {
         case .cliUnavailable: "Docker CLI not found"
         case .daemonUnavailable: "Docker daemon is not running"
+        case .localSocketRequired: "Select a Docker context with a local Unix socket"
         case .invalidOutput: "Docker returned an invalid response"
         }
     }
@@ -177,23 +179,49 @@ protocol DockerReading {
 }
 
 struct DockerClient: DockerReading {
-    private static let environment = [
-        "DOCKER_CLI_HINTS": "false",
-        "NO_COLOR": "1",
-    ]
+    var environment = ProcessInfo.processInfo.environment
 
     func read(now: Date, cancellation: Progress? = nil) throws -> DockerSnapshot {
-        guard let docker = DockerBinaryLocator.locate() else {
+        guard let docker = DockerBinaryLocator.locate(environment: environment) else {
             throw DockerError.cliUnavailable
         }
+        let home = URL(fileURLWithPath: environment["HOME"] ?? NSHomeDirectory(), isDirectory: true)
+        let cliEnvironment = [
+            "HOME": home.path, "PATH": "/usr/bin:/bin", "NO_COLOR": "1",
+            "DOCKER_CLI_HINTS": "false", "OTEL_SDK_DISABLED": "true",
+        ]
+        var contextEnvironment = cliEnvironment
+        for key in ["DOCKER_CONFIG", "DOCKER_CONTEXT", "DOCKER_HOST"] {
+            contextEnvironment[key] = environment[key]
+        }
+
+        // Inspect reads local CLI metadata. Pin both daemon queries to that exact socket
+        // so a context change between inspection and launch cannot redirect either one.
+        guard let metadata = try? BoundedProcessRunner.run(
+            executableURL: docker, arguments: ["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"],
+            currentDirectoryURL: home, environment: contextEnvironment,
+            timeout: 5, maximumOutputBytes: 4096, cancellation: cancellation, diagnosticSource: .docker),
+            var endpoint = String(data: metadata, encoding: .utf8)
+        else { throw DockerError.daemonUnavailable }
+        if endpoint.hasSuffix("\n") { endpoint.removeLast() }
+        guard endpoint.hasPrefix("unix:///"), endpoint.count > "unix:///".count,
+            !endpoint.hasPrefix("unix:////"),
+            !endpoint.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
+        else { throw DockerError.localSocketRequired }
+
+        // /var/empty is the system-owned empty directory on macOS. No saved context or
+        // custom HTTP headers belong in a read-only query against an explicit socket.
+        let connection = ["--config", "/var/empty", "--host", endpoint]
+        func query(_ arguments: [String]) throws -> Data {
+            try BoundedProcessRunner.run(
+                executableURL: docker, arguments: connection + arguments,
+                currentDirectoryURL: home, environment: cliEnvironment,
+                timeout: 5, cancellation: cancellation, diagnosticSource: .docker)
+        }
+
         let containersData: Data
         do {
-            containersData = try BoundedProcessRunner.run(
-                executableURL: docker,
-                arguments: ["ps", "-a", "--format", "{{json .}}"],
-                currentDirectoryURL: FileManager.default.homeDirectoryForCurrentUser,
-                environmentAdditions: Self.environment,
-                timeout: 5, cancellation: cancellation, diagnosticSource: .docker)
+            containersData = try query(["ps", "-a", "--format", "{{json .}}"])
         } catch {
             throw DockerError.daemonUnavailable
         }
@@ -202,12 +230,7 @@ struct DockerClient: DockerReading {
         var memoryBytes: Double? = counts.running == 0 ? 0 : nil
         var containers: [DockerContainerMetric] = []
         if counts.running > 0,
-            let statsData = try? BoundedProcessRunner.run(
-                executableURL: docker,
-                arguments: ["stats", "--no-stream", "--format", "{{json .}}"],
-                currentDirectoryURL: FileManager.default.homeDirectoryForCurrentUser,
-                environmentAdditions: Self.environment,
-                timeout: 5, cancellation: cancellation, diagnosticSource: .docker),
+            let statsData = try? query(["stats", "--no-stream", "--format", "{{json .}}"]),
             let stats = try? DockerOutputParser.parseStats(statsData)
         {
             cpuPercent = stats.cpuPercent

@@ -49,14 +49,16 @@ final class ServiceMonitorTests: XCTestCase {
             url: source, statusCode: 302, httpVersion: nil, headerFields: nil))
         let delegate = ServiceMonitorProbeDelegate()
         for destination in ["http://localhost/health", "https://user:password@example.com",
-                            "https://example.com?token=secret"] {
+                            "https://example.com?token=secret", "https://example.org/health",
+                            "https://127.0.0.1/health", "https://example.com:8443/health",
+                            "http://example.com/health"] {
             let request = URLRequest(url: try XCTUnwrap(URL(string: destination)))
             delegate.urlSession(session, task: task, willPerformHTTPRedirection: response,
                                 newRequest: request) { redirected in
                 XCTAssertNil(redirected, destination)
             }
         }
-        let safe = URLRequest(url: try XCTUnwrap(URL(string: "https://example.org/health")))
+        let safe = URLRequest(url: try XCTUnwrap(URL(string: "https://EXAMPLE.com:443/new-health")))
         delegate.urlSession(session, task: task, willPerformHTTPRedirection: response,
                             newRequest: safe) { redirected in
             XCTAssertEqual(redirected?.url, safe.url)

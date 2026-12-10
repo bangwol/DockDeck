@@ -10,6 +10,8 @@ Service Monitor sends a `HEAD` request every 15–120 seconds to up to four URLs
 If a server rejects `HEAD` with 405 or 501, DockDeck retries with a `GET` request
 containing `Range: bytes=0-0`. Probes finish when headers arrive and cancel body
 transfer, including when a server ignores Range.
+Redirects must keep the configured scheme, host, and effective port. To monitor
+a service that moved to another origin, enter its new URL in Settings.
 Only one probe batch runs at a time. Additional refresh requests during that
 batch use its result instead of starting another batch. Reconfiguration and
 stopping the module still cancel outstanding requests.
@@ -124,6 +126,10 @@ response. Totals still include every returned container. Missing stats are shown
 as unavailable; no extra polling stream or command is started.
 
 DockDeck runs read-only `docker ps -a` and `docker stats --no-stream` commands.
+Before each refresh it reads the current Docker context's endpoint from local CLI
+metadata. Docker Desktop and Colima contexts with an absolute Unix socket are
+supported. DockDeck pins both queries to that socket. Select a local context if
+your current one uses SSH or TCP.
 The Docker engine and CLI must already be installed and running; DockDeck does
 not start the engine, authenticate to a registry, read Docker credentials, or
 modify containers. Output is bounded, parsed in memory, and discarded. A CLI or
@@ -204,8 +210,11 @@ An unreadable existing library is preserved until a valid import replaces it.
 Save up to four apps, folders, HTTP(S) web pages, or named Shortcuts in
 **Settings → Quick Actions**. The app menu lists the same actions. Saving an
 action never runs it; select it explicitly. Apps open through macOS, folders
-open in Finder, and web pages open in the default browser. URLs with embedded
-credentials, relative paths, and control characters are rejected.
+open in Finder, and web pages open in the default browser. Quick Actions rejects
+relative paths, control characters, URL user information, and common credential
+fields in URL queries and fragments. Ordinary query parameters and section links
+are supported. Avoid secrets in paths or custom fields. DockDeck hides previously
+saved web actions that contain recognized URL credentials. Editing or clearing the list removes those entries from preferences.
 
 Shortcuts run with separate arguments, a 30-second limit, and a 32 KiB combined
 output limit. A running action cannot be started twice, and rapid repeats are

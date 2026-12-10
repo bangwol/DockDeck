@@ -285,20 +285,14 @@ struct ProjectPulseReader: ProjectPulseReading {
         guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory),
             isDirectory.boolValue
         else { throw ProjectPulseError.repositoryUnavailable }
-        guard let git = ProjectPulseBinaryLocator.git() else {
-            throw ProjectPulseError.gitUnavailable
-        }
-
         let repositoryURL = URL(fileURLWithPath: path, isDirectory: true)
         let gitOutput: Data
         do {
-            gitOutput = try BoundedProcessRunner.run(
-                executableURL: git,
-                arguments: [
-                    "-C", path, "status", "--porcelain=v2", "--branch", "-z",
-                    "--untracked-files=normal",
-                ],
-                currentDirectoryURL: repositoryURL, cancellation: cancellation)
+            gitOutput = try ReadOnlyGit.run(
+                ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=normal", "--ignore-submodules=all"],
+                in: repositoryURL, cancellation: cancellation)
+        } catch ProjectPulseError.gitUnavailable {
+            throw ProjectPulseError.gitUnavailable
         } catch BoundedProcessError.cancelled {
             throw BoundedProcessError.cancelled
         } catch BoundedProcessError.timedOut {
@@ -315,8 +309,16 @@ struct ProjectPulseReader: ProjectPulseReading {
             ? "Repository" : repositoryURL.lastPathComponent
         let gitSnapshot = try GitPorcelainV2Parser.parse(
             gitOutput, repositoryName: repositoryName)
-        let workflow = configuration.includesGitHubActions
-            ? github.readWorkflow(repository: nil, currentDirectoryURL: repositoryURL, cancellation: cancellation) : nil
+        var workflow: ProjectWorkflowSnapshot?
+        if configuration.includesGitHubActions {
+            let origin = try? ReadOnlyGit.run(["config", "--local", "--no-includes", "--get", "remote.origin.url"],
+                in: repositoryURL, cancellation: cancellation)
+            if let origin, let repository = ReadOnlyGit.githubOrigin(origin) {
+                workflow = github.readWorkflow(repository: repository, cancellation: cancellation)
+            } else {
+                workflow = ProjectWorkflowSnapshot(state: .unavailable, title: "Actions unavailable")
+            }
+        }
         return ProjectPulseSnapshot(git: gitSnapshot, workflow: workflow)
     }
 
@@ -458,10 +460,6 @@ enum GitHubRunParser {
 }
 
 enum ProjectPulseBinaryLocator {
-    static func git() -> URL? {
-        ExecutableLocator.locate(name: "git", preferredPaths: ["/usr/bin/git"])
-    }
-
     static func githubCLI(
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> URL? {
@@ -519,6 +517,8 @@ final class ProjectPulseStore: ObservableObject {
         activeReadID = nil
         timer?.invalidate()
         timer = nil
+        discardGitHubResults()
+        if configuration.source == .github { status = .loading }
     }
 
     func updateConfiguration(_ configuration: ProjectPulseConfiguration) {
@@ -534,6 +534,7 @@ final class ProjectPulseStore: ObservableObject {
         activeCancellation = nil
         activeReadID = nil
         if repositoryChanged { snapshot = nil }
+        if configuration.source == .local, !configuration.includesGitHubActions { discardGitHubResults() }
         if !configuration.isConfigured {
             status = .notConfigured
         } else if snapshot == nil {
@@ -589,11 +590,20 @@ final class ProjectPulseStore: ObservableObject {
                     self.snapshot = snapshot
                     self.status = .ready
                 case .failure(let error):
+                    self.discardGitHubResults()
                     self.status = .failed(
                         (error as? LocalizedError)?.errorDescription
                             ?? "Repository check failed")
                 }
             }
+        }
+    }
+
+    private func discardGitHubResults() {
+        if configuration.source == .github {
+            snapshot = nil
+        } else if let last = snapshot, last.workflow != nil {
+            snapshot = ProjectPulseSnapshot(git: last.git, workflow: nil)
         }
     }
 

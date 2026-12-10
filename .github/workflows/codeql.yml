@@ -29,11 +29,11 @@ jobs:
         with:
           persist-credentials: false
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           languages: actions
       - name: Analyze Actions
-        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           category: /language:actions
 
@@ -48,16 +48,23 @@ jobs:
         with:
           persist-credentials: false
       - name: Build third-party Swift dependency
-        run: swift build --build-system native --target SwiftTerm
+        run: ./scripts/swiftpm.sh build --build-system native --target SwiftTerm
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        id: init
+        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           languages: swift
+          db-location: ${{ runner.temp }}/dockdeck-codeql
           build-mode: manual
       - name: Build first-party Swift sources for analysis
-        # Build both executables in one SwiftPM invocation to avoid repeated plugin work.
-        run: swift build --build-system native
+        env:
+          CODEQL: ${{ steps.init.outputs.codeql-path }}
+        # Start the tracer inside the clean environment so SwiftPM gets its instrumentation.
+        run: |
+          env -i HOME="$HOME" PATH="$PATH" TMPDIR="$RUNNER_TEMP" DEVELOPER_DIR="$DEVELOPER_DIR" \
+            "$CODEQL" database trace-command --db-cluster "$RUNNER_TEMP/dockdeck-codeql" -- \
+            /usr/bin/swift build --build-system native
       - name: Analyze Swift
-        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           category: /language:swift

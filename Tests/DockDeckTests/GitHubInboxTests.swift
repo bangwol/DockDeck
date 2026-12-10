@@ -146,49 +146,49 @@ final class GitHubInboxTests: XCTestCase {
         XCTAssertEqual(count, 2)
     }
 
-    func testClientQueriesCompletedRunsAndReusesConditionalNotifications() throws {
+    func testClientQueriesCompletedRunsAndNewAccountNotifications() throws {
         let cli = try makeCLI(#"""
             if [ "$1" = api ]; then
-                if [ -f fetched ]; then
-                    case "$*" in *'If-None-Match: "inbox"'*) ;; *) exit 2 ;; esac
-                    printf 'HTTP/2.0 304 Not Modified\r\nX-Poll-Interval: 90\r\n\r\n'
-                    exit 1
-                fi
+                case "$*" in *' -H '*) exit 2 ;; esac
+                if [ -f fetched ]; then account=second; else account=first; fi
                 touch fetched
                 printf 'HTTP/2.0 200 OK\r\nETag: "inbox"\r\nX-Poll-Interval: 90\r\n\r\n'
-                printf '[{"id":"1","reason":"mention","subject":{"title":"Keep this notification"},"repository":{"full_name":"owner/repo"}}]'
+                printf '[{"id":"1","reason":"mention","subject":{"title":"%s notification"},"repository":{"full_name":"%s/repo"}}]' "$account" "$account"
             else
                 [ "$*" = 'run list --repo owner/repo --limit 100 --status completed --json conclusion,createdAt' ] || exit 2
+                [ ! -f actions-fetched ] || exit 1
+                touch actions-fetched
                 printf '[{"conclusion":"failure","createdAt":"2026-09-02T00:00:00Z"},{"conclusion":"timed_out","createdAt":"2026-09-02T00:00:00Z"},{"conclusion":"startup_failure","createdAt":"2026-09-02T00:00:00Z"},{"conclusion":"action_required","createdAt":"2026-09-02T00:00:00Z"},{"conclusion":"success","createdAt":"2026-09-02T00:00:00Z"},{"conclusion":"failure","createdAt":"2026-08-01T00:00:00Z"}]'
             fi
             """#)
         defer { try? FileManager.default.removeItem(at: cli.deletingLastPathComponent()) }
         let client = GitHubInboxClient(broker: GitHubCLIRequestBroker(), executableLocator: { cli })
         let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-09-03T00:00:00Z"))
-        for _ in 0..<2 {
+        for account in ["first", "second"] {
             let snapshot = try client.read(
                 configuration: GitHubInboxConfiguration(actionsRepository: "owner/repo"), now: now)
             XCTAssertEqual(snapshot.unreadCount, 1)
-            XCTAssertEqual(snapshot.entries.first?.title, "Keep this notification")
-            XCTAssertEqual(snapshot.failedRunsLastSevenDays, 4)
-            XCTAssertNil(snapshot.actionsError)
+            XCTAssertEqual(snapshot.entries.map(\.title), ["\(account) notification"])
+            XCTAssertEqual(snapshot.entries.map(\.repository), ["\(account)/repo"])
+            if account == "first" {
+                XCTAssertEqual(snapshot.failedRunsLastSevenDays, 4)
+                XCTAssertNil(snapshot.actionsError)
+            } else {
+                XCTAssertNil(snapshot.failedRunsLastSevenDays)
+                XCTAssertNotNil(snapshot.actionsError)
+            }
             XCTAssertEqual(client.minimumPollInterval, 90)
         }
     }
 
-    func testPaginatedRefreshCachesTheBodyForTheNewValidator() throws {
+    func testPaginatedRefreshReadsEveryPageWithCurrentPermissions() throws {
         let cli = try makeCLI(#"""
             if [ "$2" = "--paginate" ]; then
                 printf '[[{"reason":"mention","subject":{"title":"%s"}}]]' "$(cat version)"
                 exit 0
             fi
-            case "$*" in
-                *'If-None-Match: "second"'*)
-                    printf 'HTTP/2.0 304 Not Modified\r\n\r\n'
-                    exit 1 ;;
-                *'If-None-Match: "first"'*) version=second ;;
-                *) version=first ;;
-            esac
+            case "$*" in *' -H '*) exit 2 ;; esac
+            if [ -f version ]; then version=second; else version=first; fi
             echo "$version" > version
             printf 'HTTP/2.0 200 OK\r\nETag: "%s"\r\nLink: <https://api.github.com/notifications?page=2>; rel="next"\r\n\r\n[]' "$version"
             """#)
@@ -197,6 +197,32 @@ final class GitHubInboxTests: XCTestCase {
         for title in ["first", "second", "second"] {
             let snapshot = try client.read(configuration: .init(), now: Date())
             XCTAssertEqual(snapshot.entries.first?.title, title)
+        }
+    }
+
+    func testDeniedRefreshClearsPreviouslyAuthorizedInbox() throws {
+        for code in [401, 403] {
+            let cli = try makeCLI("""
+                printf 'HTTP/2.0 \(code) Denied\\r\\n\\r\\n[]'
+                exit 1
+                """)
+            defer { try? FileManager.default.removeItem(at: cli.deletingLastPathComponent()) }
+            let previous = GitHubInboxSnapshot(
+                unreadCount: 1, mentionCount: 1, reviewRequestCount: 0, ciNotificationCount: 0,
+                failedRunsLastSevenDays: 4, actionsRepository: "previous/private",
+                entries: [.init(id: "1", title: "Private review", repository: "previous/private",
+                                reason: "mention", updatedAt: nil)], observedAt: Date())
+            let client = GitHubInboxClient(broker: .init(), executableLocator: { cli })
+            let store = GitHubInboxStore(configuration: .init(), reader: client, initialSnapshot: previous)
+            let denied = expectation(description: "Denied inbox cleared")
+            let observation = store.$status.sink { status in
+                if status == .unavailable("GitHub Inbox access denied") { denied.fulfill() }
+            }
+            store.start()
+            wait(for: [denied], timeout: 3)
+            XCTAssertNil(store.snapshot)
+            observation.cancel()
+            store.stop()
         }
     }
 
@@ -251,7 +277,7 @@ final class GitHubInboxTests: XCTestCase {
         }
     }
 
-    func testConditionalRequestWaitsForSharedBrokerAndCancelsWithoutLaunching() throws {
+    func testInboxRequestWaitsForSharedBrokerAndCancelsWithoutLaunching() throws {
         let cli = try makeCLI(#"""
             if [ "$1" = hold ]; then
                 touch held

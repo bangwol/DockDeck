@@ -34,12 +34,31 @@ struct ServiceMonitorEndpoint: Codable, Equatable, Identifiable {
     }
 }
 
-enum ServiceMonitorURLValidator {
+extension URLComponents {
     private static let credentialQueryNames: Set<String> = [
         "access_token", "api_key", "apikey", "auth", "authorization", "credential", "key",
         "password", "passwd", "secret", "sig", "signature", "token",
     ]
 
+    var containsDockDeckCredentials: Bool {
+        if user != nil || password != nil { return true }
+        if (queryItems ?? []).contains(where: { Self.isCredentialName($0.name) }) { return true }
+        // OAuth callbacks can carry the same fields after the fragment delimiter.
+        return (percentEncodedFragment ?? "").split(separator: "&").contains { field in
+            guard let separator = field.firstIndex(of: "="),
+                let name = String(field[..<separator]).removingPercentEncoding else { return false }
+            return Self.isCredentialName(name)
+        }
+    }
+
+    private static func isCredentialName(_ value: String) -> Bool {
+        let name = value.lowercased().replacingOccurrences(of: "-", with: "_")
+        return credentialQueryNames.contains(name)
+            || ["_token", "_secret", "_password", "_signature", "_credential"].contains(where: name.hasSuffix)
+    }
+}
+
+enum ServiceMonitorURLValidator {
     static func validatedURL(_ value: String) -> URL? {
         validationMessage(value) == nil
             ? URLComponents(string: trimmed(value))?.url : nil
@@ -53,7 +72,7 @@ enum ServiceMonitorURLValidator {
         guard let components = URLComponents(string: value), let host = components.host,
             !host.isEmpty
         else { return "Enter a complete URL with a host." }
-        guard !containsCredentials(components) else {
+        guard !components.containsDockDeckCredentials else {
             return "Credentials are not stored in service URLs."
         }
         switch components.scheme?.lowercased() {
@@ -70,20 +89,7 @@ enum ServiceMonitorURLValidator {
 
     static func containsCredentials(_ value: String) -> Bool {
         guard let components = URLComponents(string: trimmed(value)) else { return false }
-        return containsCredentials(components)
-    }
-
-    private static func containsCredentials(_ components: URLComponents) -> Bool {
-        if components.user != nil || components.password != nil { return true }
-        return (components.queryItems ?? []).contains { item in
-            let name = item.name.lowercased().replacingOccurrences(of: "-", with: "_")
-            return credentialQueryNames.contains(name)
-                || name.hasSuffix("_token")
-                || name.hasSuffix("_secret")
-                || name.hasSuffix("_password")
-                || name.hasSuffix("_signature")
-                || name.hasSuffix("_credential")
-        }
+        return components.containsDockDeckCredentials
     }
 
     private static func trimmed(_ value: String) -> String {
@@ -196,15 +202,16 @@ final class ServiceMonitorProbeDelegate: NSObject, URLSessionDataDelegate, @unch
         newRequest request: URLRequest,
         completionHandler: @escaping (URLRequest?) -> Void
     ) {
-        guard let sourceURL = task.currentRequest?.url, let destinationURL = request.url,
-            ServiceMonitorURLValidator.validatedURL(destinationURL.absoluteString) != nil
+        guard let source = task.originalRequest?.url, let destination = request.url,
+            ServiceMonitorURLValidator.validatedURL(destination.absoluteString) != nil,
+            let scheme = source.scheme?.lowercased(), scheme == destination.scheme?.lowercased(),
+            source.host?.lowercased() == destination.host?.lowercased()
         else {
             completionHandler(nil)
             return
         }
-        let downgradesTLS = sourceURL.scheme?.lowercased() == "https"
-            && destinationURL.scheme?.lowercased() != "https"
-        completionHandler(downgradesTLS ? nil : request)
+        let defaultPort = scheme == "https" ? 443 : 80
+        completionHandler((source.port ?? defaultPort) == (destination.port ?? defaultPort) ? request : nil)
     }
 }
 

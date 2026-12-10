@@ -151,25 +151,25 @@ Terminal-specific behavior is documented in the [Terminal guide](modules/termina
 ## Run without installing
 
 ```bash
-swift test --build-system native
-swift run --build-system native DockDeck
+./scripts/swiftpm.sh test --build-system native
+./scripts/swiftpm.sh run --build-system native DockDeck
 ```
 
 Enable Dock geometry diagnostics when investigating placement:
 
 ```bash
-DOCKDECK_DEBUG=1 swift run --build-system native DockDeck
+DOCKDECK_DEBUG=1 ./scripts/swiftpm.sh run --build-system native DockDeck
 ```
 
 Music Automation requires the packaged usage description and entitlement, so
-test that module with `./scripts/install.sh`, not `swift run DockDeck`.
+test that module with `./scripts/install.sh`, not `./scripts/swiftpm.sh run DockDeck`.
 
 ## Development verification
 
 Regular CI and preview packaging use macOS 26 with Xcode 26.6.
 The built app runs on macOS 13 or later.
-Scheduled and manual CI runs also check the `xcode-27` preview runner.
-Preview images change over time; consult each run's OS and Xcode versions
+Scheduled and manual CI runs also check Xcode 27.2 on the `xcode-27` runner.
+Runner images change over time; consult each run's OS and Xcode versions
 and also verify the installed app's interactions on macOS 27.
 
 Use the native SwiftPM build system consistently for builds, tests, and packaging.
@@ -180,7 +180,7 @@ select a matching full Xcode installation; its SwiftUI compiler plugins are
 needed by the new `@State` implementation.
 
 ```bash
-swift test --build-system native -c release -Xswiftc -warnings-as-errors
+./scripts/swiftpm.sh test --build-system native -c release -Xswiftc -warnings-as-errors
 ```
 
 ## Update or uninstall

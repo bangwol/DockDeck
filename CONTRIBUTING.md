@@ -3,10 +3,15 @@
 ## Build
 
 ```bash
-swift build
-swift test
+./scripts/swiftpm.sh build
+./scripts/swiftpm.sh test
 .build/debug/DockDeck
 ```
+
+Use the wrapper for package builds and tests. SwiftPM can save the environment
+it inherits in plugin state files under the build directory. The wrapper passes
+only toolchain settings and the documented test switches. Keep build caches
+private and exclude them from shared artifacts.
 
 ## Branch and PR workflow
 

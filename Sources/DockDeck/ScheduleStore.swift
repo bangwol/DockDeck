@@ -475,11 +475,7 @@ final class ScheduleStore: ObservableObject {
             refreshAuthorization()
             return
         }
-        provider.requestAccess { [weak self] state in
-            guard let self else { return }
-            self.authorization = state
-            self.resumeAfterAuthorizationChange()
-        }
+        provider.requestAccess { [weak self] _ in self?.refreshAuthorization() }
     }
 
     func requestReminderAccess() {
@@ -487,16 +483,11 @@ final class ScheduleStore: ObservableObject {
             refreshAuthorization()
             return
         }
-        provider.requestReminderAccess { [weak self] state in
-            guard let self else { return }
-            self.reminderAuthorization = state
-            self.resumeAfterAuthorizationChange()
-        }
+        provider.requestReminderAccess { [weak self] _ in self?.refreshAuthorization() }
     }
 
     func refreshAuthorization() {
-        authorization = provider.authorizationState
-        reminderAuthorization = provider.reminderAuthorizationState
+        synchronizeReadAccess()
         guard isRunning else { return }
         if canReadAnySource {
             refresh()
@@ -507,12 +498,29 @@ final class ScheduleStore: ObservableObject {
             if status == .loading || status == .ready { provider.suspend() }
             timer?.invalidate()
             timer = nil
-            calendars = []
-            events = []
-            reminderLists = []
-            reminders = []
             status = .permissionRequired
         }
+    }
+
+    @discardableResult
+    private func synchronizeReadAccess() -> Bool {
+        let calendarAccess = provider.authorizationState
+        let reminderAccess = provider.reminderAuthorizationState
+        let changed = calendarAccess != authorization || reminderAccess != reminderAuthorization
+        if changed {
+            generation += 1
+            authorization = calendarAccess
+            reminderAuthorization = reminderAccess
+        }
+        if !calendarAccess.canRead {
+            if !calendars.isEmpty { calendars = [] }
+            if !events.isEmpty { events = [] }
+        }
+        if !includeReminders || !reminderAccess.canRead {
+            if !reminderLists.isEmpty { reminderLists = [] }
+            if !reminders.isEmpty { reminders = [] }
+        }
+        return changed
     }
 
     func updateConfiguration(
@@ -556,12 +564,7 @@ final class ScheduleStore: ObservableObject {
 
     func refresh(now: Date = Date()) {
         guard isRunning else { return }
-        let authorization = provider.authorizationState
-        if self.authorization != authorization { self.authorization = authorization }
-        let reminderAuthorization = provider.reminderAuthorizationState
-        if self.reminderAuthorization != reminderAuthorization {
-            self.reminderAuthorization = reminderAuthorization
-        }
+        synchronizeReadAccess()
         guard canReadAnySource else {
             refreshAuthorization()
             return
@@ -585,18 +588,22 @@ final class ScheduleStore: ObservableObject {
         ) { [weak self] result in
             guard let self else { return }
             self.isRefreshing = false
-            let pendingRefreshAt = self.pendingRefreshAt
+            var pendingRefreshAt = self.pendingRefreshAt
             self.pendingRefreshAt = nil
             defer {
                 if let pendingRefreshAt { self.refresh(now: pendingRefreshAt) }
             }
-            guard self.isRunning, generation == self.generation else { return }
-            if self.calendars != result.calendars { self.calendars = result.calendars }
-            if self.events != result.events { self.events = result.events }
-            if self.reminderLists != result.reminderLists {
-                self.reminderLists = result.reminderLists
+            guard self.isRunning else { return }
+            if self.synchronizeReadAccess() { pendingRefreshAt = pendingRefreshAt ?? Date() }
+            guard generation == self.generation else { return }
+            if self.authorization.canRead {
+                if self.calendars != result.calendars { self.calendars = result.calendars }
+                if self.events != result.events { self.events = result.events }
             }
-            if self.reminders != result.reminders { self.reminders = result.reminders }
+            if self.includeReminders && self.reminderAuthorization.canRead {
+                if self.reminderLists != result.reminderLists { self.reminderLists = result.reminderLists }
+                if self.reminders != result.reminders { self.reminders = result.reminders }
+            }
             if self.status != .ready { self.status = .ready }
         }
     }
@@ -611,19 +618,6 @@ final class ScheduleStore: ObservableObject {
             configuredInterval: refreshInterval)
         timer = .moduleRefreshTimer(
             interval: interval, replacing: timer, preservingElapsed: preservingElapsed) { [weak self] in self?.refresh() }
-    }
-
-    private func resumeAfterAuthorizationChange() {
-        guard isRunning else {
-            status = .permissionRequired
-            return
-        }
-        if canReadAnySource {
-            refresh()
-            scheduleTimer()
-        } else {
-            status = .permissionRequired
-        }
     }
 
     private static func resolvedRefreshInterval(_ value: TimeInterval) -> TimeInterval {

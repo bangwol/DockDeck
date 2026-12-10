@@ -23,7 +23,19 @@ jobs:
           persist-credentials: false
       - name: Test release build with warnings as errors
         # ponytail: keep native until Swift Build passes SwiftTerm resource and bundle-path checks.
-        run: swift test --build-system native -c release -Xswiftc -warnings-as-errors
+        env:
+          DOCKDECK_BUILD_ENV_CANARY: fixture-only-plugin-environment
+        run: |
+          ./scripts/swiftpm.sh test --build-system native -c release -Xswiftc -warnings-as-errors
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          states = list(Path(".build/plugins/cache").glob("*-state.json"))
+          if not states:
+              raise SystemExit("SwiftPM plugin state files were not found")
+          for state in states:
+              if b"fixture-only-plugin-environment" in state.read_bytes():
+                  raise SystemExit(f"Unexpected inherited environment in {state.name}")
+          PYTHON
 
   latest-macos:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
@@ -32,8 +44,8 @@ jobs:
       matrix:
         include:
           - runner: xcode-27
-            developer_dir: /Applications/Xcode_27.0.app/Contents/Developer
-            label: Xcode 27 preview
+            developer_dir: /Applications/Xcode_27.2.app/Contents/Developer
+            label: Xcode 27.2
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -42,4 +54,4 @@ jobs:
       - name: Test release build with warnings as errors (${{ matrix.label }})
         env:
           DEVELOPER_DIR: ${{ matrix.developer_dir }}
-        run: swift test --build-system native -c release -Xswiftc -warnings-as-errors
+        run: ./scripts/swiftpm.sh test --build-system native -c release -Xswiftc -warnings-as-errors
