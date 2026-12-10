@@ -97,7 +97,8 @@ struct GitHubInboxSettingsView: View {
             }
             .padding(24)
         }
-        .onAppear(perform: repositories.loadIfNeeded)
+        .onAppear(perform: repositories.load)
+        .onDisappear(perform: repositories.clear)
     }
 
     private var configuration: GitHubInboxConfiguration {

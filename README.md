@@ -68,7 +68,7 @@ positions.
 For a one-time development run instead:
 
 ```bash
-swift run --build-system native DockDeck
+./scripts/swiftpm.sh run --build-system native DockDeck
 ```
 
 See [Getting started](docs/getting-started.md) for permissions, optional CLI

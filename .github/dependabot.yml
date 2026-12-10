@@ -8,6 +8,8 @@ updates:
       day: monday
       time: "09:00"
       timezone: Asia/Seoul
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
 
   - package-ecosystem: github-actions
@@ -17,6 +19,8 @@ updates:
       day: monday
       time: "09:00"
       timezone: Asia/Seoul
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     groups:
       codeql-action:

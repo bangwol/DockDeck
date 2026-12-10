@@ -239,6 +239,49 @@ final class ScheduleTests: XCTestCase {
         XCTAssertEqual(provider.suspendCount, 1)
     }
 
+    func testPartialCalendarRevocationClearsVisibleDataAndRejectsPendingRead() throws {
+        let provider = FakeScheduleProvider(authorization: .granted, reminderAuthorization: .granted, showsJoinLink: true)
+        let store = ScheduleStore(includeReminders: true, provider: provider)
+        store.start()
+        defer { store.stop() }
+        XCTAssertNotNil(store.events.first?.joinURL)
+        XCTAssertFalse(store.calendars.isEmpty)
+        XCTAssertFalse(store.reminders.isEmpty)
+        provider.delaysFetch = true
+        store.refresh()
+        provider.authorizationState = .writeOnly
+        store.refreshAuthorization()
+        XCTAssertTrue(store.events.isEmpty)
+        XCTAssertTrue(store.calendars.isEmpty)
+        XCTAssertFalse(store.reminders.isEmpty)
+        try provider.completePendingFetch()
+        XCTAssertTrue(store.events.isEmpty)
+        try provider.completePendingFetch()
+        XCTAssertTrue(store.calendars.isEmpty)
+        XCTAssertTrue(store.events.isEmpty)
+        XCTAssertFalse(store.reminderLists.isEmpty)
+        XCTAssertFalse(store.reminders.isEmpty)
+    }
+
+    func testReminderRevocationDetectedAtCompletionDropsLateResult() throws {
+        let provider = FakeScheduleProvider(authorization: .granted, reminderAuthorization: .granted)
+        let store = ScheduleStore(includeReminders: true, provider: provider)
+        store.start()
+        defer { store.stop() }
+        XCTAssertFalse(store.reminders.isEmpty)
+        provider.delaysFetch = true
+        store.refresh()
+        provider.reminderAuthorizationState = .denied
+        try provider.completePendingFetch()
+        XCTAssertTrue(store.reminders.isEmpty)
+        XCTAssertTrue(store.reminderLists.isEmpty)
+        XCTAssertFalse(store.events.isEmpty)
+        try provider.completePendingFetch()
+        XCTAssertTrue(store.reminders.isEmpty)
+        XCTAssertFalse(store.calendars.isEmpty)
+        XCTAssertFalse(store.events.isEmpty)
+    }
+
     func testStorePassesCalendarSelectionAndAllDaySetting() {
         let provider = FakeScheduleProvider(authorization: .granted)
         let store = ScheduleStore(
@@ -466,6 +509,12 @@ private final class FakeScheduleProvider: ScheduleEventProviding {
     }
 
     func suspend() { suspendCount += 1 }
+
+    func completePendingFetch() throws {
+        let deliver = try XCTUnwrap(pendingFetches.first)
+        pendingFetches.removeFirst()
+        deliver()
+    }
 
     func fetch(
         from startDate: Date,

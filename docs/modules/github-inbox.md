@@ -37,10 +37,8 @@ the panel or use VoiceOver for the expanded description.
 
 ## Data and polling
 
-DockDeck first invokes `gh api --include` for GitHub's notifications endpoint.
-It keeps the returned `ETag` or `Last-Modified` validator in memory and uses it
-for the next request. A `304 Not Modified` response reuses the in-memory result;
-responses with more than 50 notifications are fetched with a bounded paginated
+Each refresh reads GitHub's notifications endpoint with `gh api --include`.
+When the response has another page, DockDeck fetches the full inbox with a bounded paginated
 request. DockDeck also respects GitHub's `X-Poll-Interval` response header when
 it is longer than the selected interval. When a repository is selected, it
 invokes `gh run list` and filters results to the rolling seven-day window. See
@@ -55,17 +53,16 @@ counts, Actions results, and command output stay in memory and are discarded.
 Titles, repository names, reasons, and timestamps are bounded before they enter
 the panel model.
 
-Project Pulse and GitHub Inbox share a serialized `gh` request broker with
-short-lived caches for repository, activity, and Actions queries. The inbox
-reuses notification pages only when GitHub returns `304 Not Modified`.
-A changed inbox fetches fresh pages, including during a manual refresh.
+Project Pulse and GitHub Inbox serialize their GitHub CLI requests. Each refresh
+queries the current account so changes to repository access take effect even
+when the account name stays the same.
 
-Disabling the module stops its timer and cancels its in-flight GitHub CLI call.
+Disabling the module clears its displayed results, stops its timer, and cancels its in-flight GitHub CLI call.
 Queued calls are also cancelled, and late results are discarded. Hidden polling
 is three times slower than the selected interval; macOS Low Power Mode adds another
 two-times multiplier. `⌘R` requests an immediate refresh when the module is
-enabled. A failed refresh retains the last successful snapshot and exposes the
-error in panel help. Notification timeouts, oversized responses, and invalid
+enabled. If the inbox request fails, the panel and detail window clear prior
+notifications and show the error. Notification timeouts, oversized responses, and invalid
 responses each show a distinct error.
 
 If only the Actions query fails, unread notifications still update. `FAIL` shows
@@ -77,4 +74,4 @@ The detail window filters up to 100 cached messages by repository and reason;
 Mentions includes team mentions. It initially displays 20 matching messages and
 **Show more** reveals the next 20 without making another request. Summary counts
 continue to cover all fetched notifications. **All on GitHub** opens the full
-inbox. The last successful update remains visible after a refresh failure.
+inbox.

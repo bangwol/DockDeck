@@ -4,26 +4,13 @@ import Foundation
 final class GitHubCLIRequestBroker {
     static let shared = GitHubCLIRequestBroker()
 
-    private struct CacheEntry {
-        let data: Data
-        let createdAt: Date
-        let expiresAt: Date
-    }
-
     private let gate = DispatchSemaphore(value: 1)
-    private var cache: [String: CacheEntry] = [:]
-
-    private let now: () -> Date
-
-    init(now: @escaping () -> Date = Date.init) { self.now = now }
 
     func run(
         executableURL: URL,
         arguments: [String],
         currentDirectoryURL: URL,
         environment: [String: String],
-        cacheKey: String? = nil,
-        cacheDuration: TimeInterval = 0,
         timeout: TimeInterval = 8,
         maximumOutputBytes: Int = BoundedProcessRunner.defaultMaximumOutputBytes,
         allowedExitStatuses: Set<Int32> = [0],
@@ -35,13 +22,8 @@ final class GitHubCLIRequestBroker {
         defer { gate.signal() }
         if cancellation?.isCancelled == true { throw BoundedProcessError.cancelled }
 
-        let now = now()
-        cache = cache.filter { $0.value.createdAt <= now && $0.value.expiresAt > now }
-        if let cacheKey, let cached = cache[cacheKey] { return cached.data }
-
-        let data: Data
         do {
-            data = try BoundedProcessRunner.run(
+            return try BoundedProcessRunner.run(
                 executableURL: executableURL,
                 arguments: arguments,
                 currentDirectoryURL: currentDirectoryURL,
@@ -59,11 +41,6 @@ final class GitHubCLIRequestBroker {
         } catch {
             throw ProjectPulseError.commandFailed
         }
-        if let cacheKey, cacheDuration > 0 {
-            cache[cacheKey] = CacheEntry(
-                data: data, createdAt: now, expiresAt: now.addingTimeInterval(cacheDuration))
-        }
-        return data
     }
 }
 
@@ -120,8 +97,7 @@ protocol GitHubProjectReading {
     func readActivity(now: Date, cancellation: Progress?) throws -> ProjectGitHubActivitySnapshot
 
     func readWorkflow(
-        repository: String?,
-        currentDirectoryURL: URL, cancellation: Progress?
+        repository: String, cancellation: Progress?
     ) -> ProjectWorkflowSnapshot
 }
 
@@ -176,6 +152,12 @@ struct GitHubProjectClient: GitHubProjectReading, GitHubRepositoryListing {
         }
         """
 
+    private let executableLocator: () -> URL?
+
+    init(executableLocator: @escaping () -> URL? = { ProjectPulseBinaryLocator.githubCLI() }) {
+        self.executableLocator = executableLocator
+    }
+
     func readRepository(
         _ nameWithOwner: String,
         includesWorkflow: Bool,
@@ -184,7 +166,7 @@ struct GitHubProjectClient: GitHubProjectReading, GitHubRepositoryListing {
         guard let repository = ProjectPulseConfiguration.normalizedGitHubRepository(
             nameWithOwner)
         else { throw ProjectPulseError.githubUnavailable }
-        guard let gh = ProjectPulseBinaryLocator.githubCLI() else {
+        guard let gh = executableLocator() else {
             throw ProjectPulseError.githubCLIUnavailable
         }
         let parts = repository.split(separator: "/", maxSplits: 1).map(String.init)
@@ -207,7 +189,6 @@ struct GitHubProjectClient: GitHubProjectReading, GitHubRepositoryListing {
                 ],
                 currentDirectoryURL: FileManager.default.homeDirectoryForCurrentUser,
                 environment: Self.environment,
-                cacheKey: "repository:\(repository)", cacheDuration: 60,
                 cancellation: cancellation)
         } catch BoundedProcessError.cancelled {
             throw BoundedProcessError.cancelled
@@ -222,16 +203,14 @@ struct GitHubProjectClient: GitHubProjectReading, GitHubRepositoryListing {
         let snapshot = try GitHubProjectParser.parse(output)
         let workflow = includesWorkflow
             ? readWorkflow(
-                repository: repository,
-                currentDirectoryURL: FileManager.default.homeDirectoryForCurrentUser,
-                cancellation: cancellation)
+                repository: repository, cancellation: cancellation)
             : nil
         if cancellation?.isCancelled == true { throw BoundedProcessError.cancelled }
         return GitHubProjectResult(repository: snapshot, workflow: workflow)
     }
 
     func readActivity(now: Date, cancellation: Progress? = nil) throws -> ProjectGitHubActivitySnapshot {
-        guard let gh = ProjectPulseBinaryLocator.githubCLI() else {
+        guard let gh = executableLocator() else {
             throw ProjectPulseError.githubCLIUnavailable
         }
         let formatter = ISO8601DateFormatter()
@@ -249,7 +228,7 @@ struct GitHubProjectClient: GitHubProjectReading, GitHubRepositoryListing {
                 ],
                 currentDirectoryURL: FileManager.default.homeDirectoryForCurrentUser,
                 environment: Self.environment,
-                cacheKey: "activity", cacheDuration: 60, cancellation: cancellation)
+                cancellation: cancellation)
         } catch BoundedProcessError.cancelled {
             throw BoundedProcessError.cancelled
         } catch let error as ProjectPulseError
@@ -263,25 +242,21 @@ struct GitHubProjectClient: GitHubProjectReading, GitHubRepositoryListing {
     }
 
     func readWorkflow(
-        repository: String?,
-        currentDirectoryURL: URL, cancellation: Progress? = nil
+        repository: String, cancellation: Progress? = nil
     ) -> ProjectWorkflowSnapshot {
-        guard let gh = ProjectPulseBinaryLocator.githubCLI() else {
+        guard let gh = executableLocator() else {
             return ProjectWorkflowSnapshot(state: .unavailable, title: "Install gh for Actions")
         }
-        var arguments = ["run", "list"]
-        if let repository { arguments += ["--repo", repository] }
-        arguments += [
+        let arguments = ["run", "list", "--repo", repository,
             "--limit", "1", "--json", "status,conclusion,name,displayTitle",
         ]
         do {
             let output = try GitHubCLIRequestBroker.shared.run(
                 executableURL: gh,
                 arguments: arguments,
-                currentDirectoryURL: currentDirectoryURL,
+                currentDirectoryURL: URL(fileURLWithPath: "/"),
                 environment: Self.environment,
-                cacheKey: "workflow:\(repository ?? currentDirectoryURL.path)",
-                cacheDuration: 30, cancellation: cancellation)
+                cancellation: cancellation)
             return try GitHubRunParser.parse(output)
                 ?? ProjectWorkflowSnapshot(state: .neutral, title: "No workflow runs")
         } catch {
@@ -290,7 +265,7 @@ struct GitHubProjectClient: GitHubProjectReading, GitHubRepositoryListing {
     }
 
     func listRepositories() throws -> [GitHubRepositoryOption] {
-        guard let gh = ProjectPulseBinaryLocator.githubCLI() else {
+        guard let gh = executableLocator() else {
             throw ProjectPulseError.githubCLIUnavailable
         }
         let output: Data
@@ -305,8 +280,7 @@ struct GitHubProjectClient: GitHubProjectReading, GitHubRepositoryListing {
                     "-F", "per_page=100",
                 ],
                 currentDirectoryURL: FileManager.default.homeDirectoryForCurrentUser,
-                environment: Self.environment,
-                cacheKey: "repositories", cacheDuration: 5 * 60)
+                environment: Self.environment)
         } catch let error as ProjectPulseError
             where error == .commandTimedOut || error == .outputTooLarge
         {
@@ -500,15 +474,17 @@ final class GitHubRepositoryCatalog: ObservableObject {
         self.listing = listing
     }
 
-    func loadIfNeeded() {
-        guard status == .idle else { return }
-        load()
+    func clear() {
+        requestID = nil
+        repositories = []
+        status = .idle
     }
 
     func load() {
         guard requestID == nil else { return }
         let requestID = UUID()
         self.requestID = requestID
+        repositories = []
         status = .loading
         queue.async { [weak self] in
             guard let self else { return }

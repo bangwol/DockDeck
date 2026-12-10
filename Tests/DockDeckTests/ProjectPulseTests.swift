@@ -171,42 +171,75 @@ final class ProjectPulseTests: XCTestCase {
         XCTAssertNil(try GitHubRunParser.parse(Data("[]".utf8)))
     }
 
-    func testGitHubCacheExpiresAndRejectsClockRollback() throws {
-        var now = Date(timeIntervalSince1970: 10_000)
-        let broker = GitHubCLIRequestBroker(now: { now })
-        func read(_ text: String) throws -> String {
-            String(decoding: try broker.run(executableURL: URL(fileURLWithPath: "/usr/bin/printf"),
-                arguments: [text], currentDirectoryURL: FileManager.default.temporaryDirectory,
-                environment: [:], cacheKey: "clock-test", cacheDuration: 60), as: UTF8.self)
+    func testRepositoryAccessIsCheckedAgainAfterAccountSwitch() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cli = directory.appendingPathComponent("gh")
+        try Data(#"""
+            #!/bin/sh
+            set -eu
+            cd -- "$(dirname "$0")"
+            account=$(cat account)
+            case "$*" in
+                *user/repos*)
+                    [ "$account" != signedout ] || exit 1
+                    printf '[{"full_name":"%s/private","private":true,"archived":false}]' "$account" ;;
+                *graphql*)
+                    [ "$account" = first ] || exit 1
+                    printf '{"data":{"repository":{"nameWithOwner":"first/private","isPrivate":true,"pullRequests":{"totalCount":0},"issues":{"totalCount":0},"stargazerCount":0,"forkCount":0}}}' ;;
+                *) exit 2 ;;
+            esac
+            """#.utf8).write(to: cli)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: cli.path)
+        let client = GitHubProjectClient(executableLocator: { cli })
+        let accountFile = directory.appendingPathComponent("account")
+        let catalog = GitHubRepositoryCatalog(listing: client)
+        func checkCatalog(account: String, expected: [String]) throws {
+            try Data(account.utf8).write(to: accountFile)
+            let finished = expectation(description: "Load repositories for \(account)")
+            let observation = catalog.$status.dropFirst().sink { status in
+                switch status {
+                case .ready, .failed: finished.fulfill()
+                case .idle, .loading: break
+                }
+            }
+            catalog.load()
+            XCTAssertTrue(catalog.repositories.isEmpty)
+            wait(for: [finished], timeout: 3)
+            observation.cancel()
+            XCTAssertEqual(catalog.repositories.map(\.nameWithOwner), expected)
+            if expected.isEmpty {
+                guard case .failed = catalog.status else { return XCTFail("Expected a denied catalog") }
+            }
         }
-        XCTAssertEqual(try read("first"), "first")
-        now = now.addingTimeInterval(59)
-        XCTAssertEqual(try read("second"), "first")
-        now = now.addingTimeInterval(1)
-        XCTAssertEqual(try read("second"), "second")
-        now = now.addingTimeInterval(-3_600)
-        XCTAssertEqual(try read("third"), "third")
-    }
+        try checkCatalog(account: "first", expected: ["first/private"])
+        let store = ProjectPulseStore(
+            configuration: .init(source: .github, githubRepository: "first/private"),
+            reader: ProjectPulseReader(github: client))
+        let allowed = expectation(description: "First account can read private repository")
+        let denied = expectation(description: "Second account cannot read first account's repository")
+        let observation = store.$status.sink { status in
+            switch status {
+            case .ready: allowed.fulfill()
+            case .failed: denied.fulfill()
+            default: break
+            }
+        }
+        defer {
+            observation.cancel()
+            store.stop()
+        }
+        store.start()
+        wait(for: [allowed], timeout: 3)
+        XCTAssertEqual(store.snapshot?.github?.nameWithOwner, "first/private")
 
-    func testGitHubRequestBrokerSharesShortLivedSuccessfulResponses() throws {
-        let cacheKey = "test-\(UUID().uuidString)"
-        let directory = FileManager.default.temporaryDirectory
-        let first = try GitHubCLIRequestBroker.shared.run(
-            executableURL: URL(fileURLWithPath: "/usr/bin/printf"),
-            arguments: ["first"], currentDirectoryURL: directory,
-            environment: [:], cacheKey: cacheKey, cacheDuration: 60)
-        let cached = try GitHubCLIRequestBroker.shared.run(
-            executableURL: URL(fileURLWithPath: "/usr/bin/printf"),
-            arguments: ["second"], currentDirectoryURL: directory,
-            environment: [:], cacheKey: cacheKey, cacheDuration: 60)
-        let uncached = try GitHubCLIRequestBroker.shared.run(
-            executableURL: URL(fileURLWithPath: "/usr/bin/printf"),
-            arguments: ["second"], currentDirectoryURL: directory,
-            environment: [:])
+        try checkCatalog(account: "second", expected: ["second/private"])
+        store.refresh()
+        wait(for: [denied], timeout: 3)
+        XCTAssertNil(store.snapshot)
 
-        XCTAssertEqual(String(data: first, encoding: .utf8), "first")
-        XCTAssertEqual(cached, first)
-        XCTAssertEqual(String(data: uncached, encoding: .utf8), "second")
+        try checkCatalog(account: "signedout", expected: [])
     }
 
     func testGitHubProjectParserReadsCompactActivity() throws {
@@ -422,7 +455,7 @@ final class ProjectPulseTests: XCTestCase {
             .appendingPathComponent("DockDeckProjectPulse-\(UUID().uuidString)", isDirectory: true)
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? fileManager.removeItem(at: directory) }
-        let git = try XCTUnwrap(ProjectPulseBinaryLocator.git())
+        let git = URL(fileURLWithPath: "/usr/bin/git")
         _ = try BoundedProcessRunner.run(
             executableURL: git,
             arguments: ["init", "--quiet"],
@@ -437,6 +470,33 @@ final class ProjectPulseTests: XCTestCase {
         XCTAssertEqual(snapshot.git.untrackedCount, 1)
         XCTAssertEqual(snapshot.git.changeCount, 1)
         XCTAssertNil(snapshot.workflow)
+    }
+
+    func testBackgroundGitCanReadButCannotModifyRepositoryConfiguration() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let git = URL(fileURLWithPath: "/usr/bin/git")
+        _ = try BoundedProcessRunner.run(executableURL: git, arguments: ["init", "--quiet"],
+            currentDirectoryURL: directory)
+        let config = directory.appendingPathComponent(".git/config")
+        let before = try Data(contentsOf: config)
+        let mode = try ReadOnlyGit.run(["config", "--get", "core.fsmonitor"], in: directory, cancellation: nil)
+        XCTAssertEqual(String(decoding: mode, as: UTF8.self), "false\n")
+        XCTAssertThrowsError(try ReadOnlyGit.run(["config", "--local", "audit.example", "fixture"],
+            in: directory, cancellation: nil))
+        XCTAssertEqual(try Data(contentsOf: config), before)
+    }
+
+    func testLocalWorkflowOnlyAcceptsExplicitGitHubOrigins() {
+        for origin in ["https://github.com/team/project.git", "git@github.com:team/project.git",
+                       "ssh://git@github.com/team/project"] {
+            XCTAssertEqual(ReadOnlyGit.githubOrigin(Data(origin.utf8)), "github.com/team/project")
+        }
+        for origin in ["https://github.com.example/team/project", "https://user@github.com/team/project",
+                       "https://github.com/team/../project", "file:///tmp/project", "/tmp/project"] {
+            XCTAssertNil(ReadOnlyGit.githubOrigin(Data(origin.utf8)))
+        }
     }
 
     func testPanelRendersAtCompactSize() throws {
@@ -602,8 +662,7 @@ private struct FakeGitHubProjectReader: GitHubProjectReading {
     }
 
     func readWorkflow(
-        repository: String?,
-        currentDirectoryURL: URL, cancellation: Progress?
+        repository: String, cancellation: Progress?
     ) -> ProjectWorkflowSnapshot {
         result?.workflow
             ?? ProjectWorkflowSnapshot(state: .neutral, title: "No workflow runs")

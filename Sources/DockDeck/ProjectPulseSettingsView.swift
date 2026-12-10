@@ -140,9 +140,10 @@ struct ProjectPulseSettingsView: View {
         }
         .onAppear {
             if configuration.source == .github, configuration.githubScope == .repository {
-                githubRepositories.loadIfNeeded()
+                githubRepositories.load()
             }
         }
+        .onDisappear(perform: githubRepositories.clear)
     }
 
     private var configuration: ProjectPulseConfiguration {
@@ -324,13 +325,13 @@ struct ProjectPulseSettingsView: View {
     private func selectSource(_ source: ProjectPulseSource) {
         model.setProjectPulseSource(source)
         if source == .github, configuration.githubScope == .repository {
-            githubRepositories.loadIfNeeded()
+            githubRepositories.load()
         }
     }
 
     private func selectGitHubScope(_ scope: GitHubPulseScope) {
         model.setProjectPulseGitHubScope(scope)
-        if scope == .repository { githubRepositories.loadIfNeeded() }
+        if scope == .repository { githubRepositories.load() }
     }
 
     private func chooseRepository() {

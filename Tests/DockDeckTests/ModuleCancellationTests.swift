@@ -108,17 +108,14 @@ final class ModuleCancellationTests: XCTestCase {
         XCTAssertEqual(errno, ESRCH)
     }
 
-    func testBrokerRejectsCancelledCacheHits() throws {
+    func testBrokerRejectsAlreadyCancelledRequests() throws {
         let executable = URL(fileURLWithPath: "/usr/bin/printf")
         let directory = FileManager.default.temporaryDirectory
-        let key = UUID().uuidString
-        _ = try GitHubCLIRequestBroker.shared.run(executableURL: executable, arguments: ["cached"],
-            currentDirectoryURL: directory, environment: [:], cacheKey: key, cacheDuration: 10)
         let cancellation = Progress(totalUnitCount: 1)
         cancellation.cancel()
         XCTAssertThrowsError(try GitHubCLIRequestBroker.shared.run(executableURL: executable,
             arguments: ["unexpected"], currentDirectoryURL: directory, environment: [:],
-            cacheKey: key, cancellation: cancellation)) {
+            cancellation: cancellation)) {
             XCTAssertEqual($0 as? BoundedProcessError, .cancelled)
         }
     }

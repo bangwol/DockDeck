@@ -150,6 +150,22 @@ final class NotificationTests: XCTestCase {
         XCTAssertEqual(normalized.batteryRemainingThreshold, 10)
     }
 
+    func testDisablingOneRuleDropsOnlyItsPendingNotifications() {
+        let delivery = FakeNotificationDelivery(status: .notDetermined, requestedStatus: .authorized)
+        var settings = DockNotificationSettings()
+        settings.enabled = true
+        let coordinator = DockNotificationCoordinator(settings: settings, delivery: delivery)
+        coordinator.refreshAuthorizationStatus()
+        coordinator.observeUsage([provider(usedPercent: 85)])
+        coordinator.notifyFocusTimerCompleted(.focus)
+        settings.usageAlerts = false
+        coordinator.updateSettings(settings)
+        settings.usageAlerts = true
+        coordinator.updateSettings(settings)
+        coordinator.requestAuthorization()
+        XCTAssertEqual(delivery.delivered.map(\.title), ["Focus complete"])
+    }
+
     func testNotificationSettingsDecodeMissingRulesWithSafeDefaults() throws {
         let settings = try JSONDecoder().decode(
             DockNotificationSettings.self,

@@ -26,7 +26,7 @@ struct QuickAction: Codable, Equatable, Identifiable {
         case .webpage:
             guard let components = URLComponents(string: target), let scheme = components.scheme?.lowercased(),
                 ["http", "https"].contains(scheme), let host = components.host, !host.isEmpty,
-                components.user == nil, components.password == nil, components.url != nil else { throw QuickActionError.invalid }
+                !components.containsDockDeckCredentials, components.url != nil else { throw QuickActionError.invalid }
             if let port = components.port, !(1...65_535).contains(port) { throw QuickActionError.invalid }
         case .shortcut:
             guard target.count <= 255, !target.hasPrefix("-"), target == target.trimmingCharacters(in: .whitespacesAndNewlines) else { throw QuickActionError.invalid }
@@ -74,7 +74,14 @@ final class QuickActionStore: ObservableObject {
         guard let saved = defaults.object(forKey: Self.preferenceKey) else { return }
         do {
             guard let data = saved as? Data, data.count <= 32 * 1_024 else { throw QuickActionError.unreadable }
-            actions = try QuickAction.validated(JSONDecoder().decode([QuickAction].self, from: data))
+            let decoded = try JSONDecoder().decode([QuickAction].self, from: data)
+            let retained = decoded.filter { action in
+                action.kind != .webpage || URLComponents(string: action.target)?.containsDockDeckCredentials != true
+            }
+            if retained.count != decoded.count {
+                error = "Saved web actions with URL credentials are hidden. Editing or clearing the list removes them."
+            }
+            actions = try QuickAction.validated(retained)
         } catch { unreadable = true; self.error = QuickActionError.unreadable.localizedDescription }
     }
 

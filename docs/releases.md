@@ -239,6 +239,11 @@ A DMG is intentionally deferred. It would improve presentation but would not
 remove Gatekeeper warnings from an ad-hoc signed app. Add DMG packaging only
 after Developer ID signing and notarization are available.
 
+The preview workflow builds and tests with read-only repository access. A
+separate job attests the verified ZIP digest. On a preview tag, a fresh runner
+checks the downloaded ZIP against that digest before publishing the release.
+Manual branch runs retain the ZIP and checksum as workflow artifacts for 14 days.
+
 ## Publishing a preview
 
 1. Confirm `main` is clean and synchronized with `origin/main`.
@@ -246,7 +251,7 @@ after Developer ID signing and notarization are available.
 3. Run the release test and package checks:
 
    ```bash
-   swift test --build-system native -c release -Xswiftc -warnings-as-errors
+   ./scripts/swiftpm.sh test --build-system native -c release -Xswiftc -warnings-as-errors
    ./scripts/package.sh
    ```
 

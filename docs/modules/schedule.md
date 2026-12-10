@@ -41,6 +41,11 @@ for a read-only app. DockDeck never calls EventKit save, edit, completion, or
 delete APIs. If access was denied, change it under **System Settings → Privacy &
 Security → Calendars** or **Reminders**, then use **Check Again**.
 
+When DockDeck detects that a source has lost read access, it clears that
+source's cached items and calendar or list names immediately. It checks access
+again before displaying results from a pending read. The other authorized
+source remains available.
+
 Google and other accounts appear only when they expose their Calendar or
 Reminder data to macOS under **System Settings → Internet Accounts**. Signing
 into a provider in Safari alone does not connect it to EventKit.

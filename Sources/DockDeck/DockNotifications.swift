@@ -9,6 +9,7 @@ enum DockNotificationAuthorizationStatus: Equatable {
 }
 
 struct DockNotificationEvent: Equatable {
+    let enabledRule: KeyPath<DockNotificationSettings, Bool>
     let identifier: String
     let title: String
     let body: String
@@ -101,7 +102,7 @@ final class DockNotificationCoordinator {
 
     func updateSettings(_ settings: DockNotificationSettings) {
         self.settings = settings.normalized()
-        if !self.settings.enabled { pendingEvents.removeAll() }
+        pendingEvents = pendingEvents.filter { self.settings.enabled && self.settings[keyPath: $0.value.enabledRule] }
     }
 
     func refreshAuthorizationStatus() {
@@ -157,6 +158,7 @@ final class DockNotificationCoordinator {
         let completedFocus = phase == .focus
         emit([
             DockNotificationEvent(
+                enabledRule: \.focusTimerAlerts,
                 identifier: "dockdeck.focus.\(phase.rawValue).\(Int(now.timeIntervalSince1970))",
                 title: completedFocus ? "Focus complete" : "Break complete",
                 body: completedFocus
@@ -250,6 +252,7 @@ struct DockNotificationEventDetector {
                 body += " Resets \(resetsAt.formatted(date: .abbreviated, time: .shortened))."
             }
             return DockNotificationEvent(
+                enabledRule: \.usageAlerts,
                 identifier: "dockdeck.usage.\(provider.rawValue).\(key.windowID).\(key.resetEpoch)",
                 title: "\(provider.title) quota is low",
                 body: body)
@@ -273,6 +276,7 @@ struct DockNotificationEventDetector {
                 if serviceHealth[item.id] == .down, recoveriesEnabled {
                     events.append(
                         DockNotificationEvent(
+                            enabledRule: \.serviceRecoveryAlerts,
                             identifier: "dockdeck.service.recovered.\(item.id.uuidString)",
                             title: "\(item.endpoint.displayName) recovered",
                             body: item.state.detail))
@@ -282,6 +286,7 @@ struct DockNotificationEventDetector {
                 if serviceHealth[item.id] != .down, failuresEnabled {
                     events.append(
                         DockNotificationEvent(
+                            enabledRule: \.serviceFailureAlerts,
                             identifier: "dockdeck.service.down.\(item.id.uuidString)",
                             title: "\(item.endpoint.displayName) is unavailable",
                             body: item.state.detail))
@@ -303,6 +308,7 @@ struct DockNotificationEventDetector {
         guard enabled, entered else { return [] }
         return [
             DockNotificationEvent(
+                enabledRule: \.batteryAlerts,
                 identifier: "dockdeck.battery.low",
                 title: "Battery is low",
                 body: "\(Int(snapshot.percent.rounded()))% remaining. Connect power.")
@@ -322,6 +328,7 @@ struct DockNotificationEventDetector {
         } ?? ""
         return [
             DockNotificationEvent(
+                enabledRule: \.systemThermalAlerts,
                 identifier: "dockdeck.system.thermal",
                 title: "Mac thermal pressure is \(pressure.accessibilityTitle.lowercased())",
                 body: "DockDeck reduced background refresh frequency.\(temperature)")
