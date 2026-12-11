@@ -9,6 +9,10 @@ final class LocalizationTests: XCTestCase {
             let bundle = try XCTUnwrap(Bundle(url: url))
             XCTAssertEqual(L10n.text("Settings…", bundle: bundle), expected)
             XCTAssertEqual(L10n.text("custom-module-id", bundle: bundle), "custom-module-id")
+            for module in PanelModuleRegistry.all {
+                XCTAssertNotEqual(bundle.localizedString(forKey: module.subtitle, value: "missing", table: nil),
+                    "missing", "\(language) · \(module.title)")
+            }
         }
     }
 

@@ -1,6 +1,48 @@
 import Cocoa
 import SwiftUI
 
+struct SettingsSearchField: View {
+    let title: String
+    @Binding var text: String
+    var focusOnAppear = false
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Button {
+                focused = true
+            } label: {
+                Image(systemName: "magnifyingglass")
+            }
+            .keyboardShortcut("f")
+            .accessibilityLabel(title)
+            .help(title)
+            TextField(title, text: $text)
+                .textFieldStyle(.plain)
+                .focused($focused)
+            if !text.isEmpty {
+                Button {
+                    text = ""
+                    focused = true
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                }
+                .accessibilityLabel(L10n.text("Clear search"))
+                .help(L10n.text("Clear search"))
+            }
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 8)
+        .frame(height: 30)
+        .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+        .overlay {
+            RoundedRectangle(cornerRadius: 8)
+                .stroke(focused ? Color.accentColor : Color(nsColor: .separatorColor), lineWidth: focused ? 2 : 1)
+        }
+        .onAppear { if focusOnAppear { focused = true } }
+    }
+}
+
 struct SettingsSwitchRow: View {
     let title: String
     let subtitle: String

@@ -246,9 +246,7 @@ final class ReadOnlyDeckPanelController:
             title: L10n.text("Settings…"),
             action: #selector(AppDelegate.openReadOnlyModuleSettings(_:)),
             representedObject: side.rawValue)
-        addItem(
-            to: menu, title: L10n.text("Find Module…"),
-            action: #selector(AppDelegate.showModulePicker(_:)))
+        menu.addItem(AppDelegate.findModuleMenuItem(target: menuTarget))
         let detailItem = NSMenuItem(
             title: L10n.text("Open Detail…"), action: #selector(showDetailFromMenu(_:)),
             keyEquivalent: "")

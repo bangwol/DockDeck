@@ -58,6 +58,10 @@ final class SettingsPanelView: NSView {
         model.selectPane(pane)
     }
 
+    func showDeckProfiles() {
+        model.showsDeckProfiles = true
+    }
+
     func setValues(_ values: SettingsPanelValues) {
         model.setValues(values)
     }
@@ -70,9 +74,9 @@ final class SettingsPanelView: NSView {
 private struct SettingsRootView: View {
     @State private var search = ""
     @ObservedObject var model: SettingsPanelModel
-    @ObservedObject var scheduleStore: ScheduleStore
-    @ObservedObject var musicStore: MusicStore
-    @ObservedObject var diagnosticsStore: DiagnosticsStore
+    let scheduleStore: ScheduleStore
+    let musicStore: MusicStore
+    let diagnosticsStore: DiagnosticsStore
 
     var body: some View {
         let sections = model.sidebarSections(matching: search)
@@ -88,8 +92,7 @@ private struct SettingsRootView: View {
                 .padding(.horizontal, 14)
                 .frame(height: 54)
 
-                TextField(L10n.text("Search settings"), text: $search)
-                    .textFieldStyle(.roundedBorder)
+                SettingsSearchField(title: L10n.text("Search settings"), text: $search)
                     .padding(.horizontal, 10).padding(.bottom, 8)
                     .onSubmit {
                         if let pane = sections.first?.panes.first { model.selectPane(pane) }
@@ -125,6 +128,9 @@ private struct SettingsRootView: View {
                     Divider()
                 }
                 selectedPane
+                    .onChange(of: model.selectedPane) { pane in
+                        if !sections.contains(where: { $0.panes.contains(pane) }) { search = "" }
+                    }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(nsColor: .windowBackgroundColor))
@@ -200,8 +206,7 @@ private struct SettingsSidebarRow: View {
                         model.isEnabled(definition.id)
                             ? Color.accentColor : Color.secondary.opacity(0.45))
                     .frame(width: 6, height: 6)
-                    .accessibilityLabel(
-                        model.isEnabled(definition.id) ? "Enabled" : "Disabled")
+                    .accessibilityLabel(L10n.text(model.isEnabled(definition.id) ? "Enabled" : "Disabled"))
             }
         }
     }
@@ -239,17 +244,17 @@ private struct SettingsHeader: View {
             Spacer()
             if let definition = model.moduleDefinition(for: pane) {
                 Toggle(
-                    "Enabled",
+                    L10n.text("Enabled"),
                     isOn: Binding(
                         get: { model.isEnabled(definition.id) },
                         set: { model.setEnabled($0, for: definition.id) }))
                     .toggleStyle(.switch)
-                    .accessibilityLabel("Enable \(definition.displayTitle)")
+                    .accessibilityLabel(String(format: L10n.text("Enable %@"), definition.displayTitle))
                     .disabled(!model.canDisable(definition.id))
                     .help(
                         model.canDisable(definition.id)
-                            ? "Run and show \(definition.displayTitle)"
-                            : "DockDeck keeps one module visible so Settings remains accessible")
+                            ? String(format: L10n.text("Run and show %@"), definition.displayTitle)
+                            : L10n.text("Keep at least one module enabled to access Settings."))
             }
         }
         .padding(.horizontal, 24)
@@ -263,7 +268,7 @@ private struct DisabledModuleNotice: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "pause.circle")
-            Text("Configure \(moduleTitle) here. Enable it in Decks for automatic updates.")
+            Text(String(format: L10n.text("Enable %@ above to show it in a deck and start updates."), moduleTitle))
                 .font(.callout)
             Spacer()
         }

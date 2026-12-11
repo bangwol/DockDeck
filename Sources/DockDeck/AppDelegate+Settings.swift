@@ -138,6 +138,7 @@ extension AppDelegate {
     }
 
     private func finishDeckSelectionChange() {
+        modulePickerController?.refreshIfVisible()
         synchronizeModuleRuntimes()
         isFrozen = false
         refreshCoarseCaches()
@@ -600,6 +601,7 @@ extension AppDelegate {
 
     func applyPanelVisibility() {
         isFrozen = false
+        modulePickerController?.refreshIfVisible()
         synchronizeModuleRuntimes()
         if !PanelSettings.enabledPanels.contains(.terminal) {
             terminalPanelMode = .docked

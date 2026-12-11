@@ -21,6 +21,7 @@ extension AppDelegate {
             NSMenuItem(
                 title: L10n.text("Settings…"),
                 action: #selector(toggleSettingsPanel(_:)), keyEquivalent: ""))
+        menu.addItem(Self.findModuleMenuItem(target: self))
         menu.addItem(withTitle: L10n.text("Open Project in Terminal.app…"),
             action: #selector(openProjectInTerminalApp(_:)), keyEquivalent: "")
         let restartReason = NSMenuItem(title: terminalPanelController.lastRestartReason, action: nil, keyEquivalent: "")

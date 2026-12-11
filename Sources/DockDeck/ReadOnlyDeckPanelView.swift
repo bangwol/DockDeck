@@ -324,7 +324,7 @@ struct ReadOnlyModuleDetailView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(definition?.displayTitle ?? L10n.text("Module"))
                         .font(.headline)
-                    Text(definition?.subtitle ?? "DockDeck module detail")
+                    Text(definition?.displaySubtitle ?? "DockDeck module detail")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
