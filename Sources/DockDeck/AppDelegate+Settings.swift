@@ -65,9 +65,9 @@ extension AppDelegate {
         }) { [weak self] module, detail in
             guard let self, let side = PanelSettings.deckConfiguration.side(containing: module),
                 PanelSettings.enabledModules(on: side).contains(module) else { return }
-            PanelSettings.setActiveModule(module, on: side)
-            self.deckSelectionDidChange(on: side)
-            if detail, module != .terminal { self.readOnlyDeckPanelController(on: side).showDetail() }
+            let deck = self.readOnlyDeckPanelController(on: side)
+            deck.select(module)
+            if detail, module != .terminal { deck.showDetail() }
         }
         modulePickerController = controller
         NSApp.activate(ignoringOtherApps: true)
@@ -76,12 +76,8 @@ extension AppDelegate {
     }
 
     @objc func showNextTerminalDeckModule(_ sender: Any?) {
-        guard let side = PanelSettings.deckConfiguration.side(containing: .terminal),
-            let next = ReadOnlyDeckSelection.next(
-                after: .terminal, enabledModules: PanelSettings.enabledModules(on: side))
-        else { return }
-        PanelSettings.setActiveModule(next, on: side)
-        deckSelectionDidChange(on: side)
+        guard let side = PanelSettings.deckConfiguration.side(containing: .terminal) else { return }
+        readOnlyDeckPanelController(on: side).selectNext()
     }
 
     @objc func selectTerminalDeckModule(_ sender: Any?) {
@@ -89,10 +85,7 @@ extension AppDelegate {
             let rawValue = item.representedObject as? String,
             let side = PanelSettings.deckConfiguration.side(containing: .terminal)
         else { return }
-        let module = PanelModuleID(rawValue: rawValue)
-        guard PanelSettings.enabledModules(on: side).contains(module) else { return }
-        PanelSettings.setActiveModule(module, on: side)
-        deckSelectionDidChange(on: side)
+        readOnlyDeckPanelController(on: side).select(PanelModuleID(rawValue: rawValue))
     }
 
     func handleTerminalScrollWheel(_ event: NSEvent) -> Bool {
@@ -111,18 +104,11 @@ extension AppDelegate {
         guard now - lastTerminalDeckScrollSelectionTime >= 0.35 else { return true }
         lastTerminalDeckScrollSelectionTime = now
 
-        let module: PanelModuleID?
+        let deck = readOnlyDeckPanelController(on: side)
         switch direction {
-        case .previous:
-            module = ReadOnlyDeckSelection.previous(
-                before: .terminal, enabledModules: enabledModules)
-        case .next:
-            module = ReadOnlyDeckSelection.next(
-                after: .terminal, enabledModules: enabledModules)
+        case .previous: deck.selectPrevious()
+        case .next: deck.selectNext()
         }
-        guard let module else { return false }
-        PanelSettings.setActiveModule(module, on: side)
-        deckSelectionDidChange(on: side)
         return true
     }
 
@@ -135,31 +121,23 @@ extension AppDelegate {
     @objc func swapPanelSides(_ sender: Any?) {
         PanelSettings.panelOrder =
             PanelSettings.panelOrder == .terminalLeft ? .terminalRight : .terminalLeft
-        applyPanelOrder()
+        collapsedFrame = nil
+        applyPanelVisibility()
+        (settingsPanel?.contentView as? SettingsPanelView)?.setValues(currentSettingsValues)
     }
 
     func deckSelectionDidChange(on side: PanelSide) {
         debugLog("deck-selection", side.rawValue)
-        finishDeckSelectionChange(reapplyPresentations: true, returnsTerminalToDock: true)
-    }
-
-    private func deckSelectionsDidAutoSlide(_ sides: [PanelSide]) {
-        debugLog("deck-auto-slide", sides.map(\.rawValue).joined(separator: ","))
-        finishDeckSelectionChange(reapplyPresentations: false, returnsTerminalToDock: false)
-    }
-
-    private func finishDeckSelectionChange(
-        reapplyPresentations: Bool, returnsTerminalToDock: Bool
-    ) {
-        if returnsTerminalToDock, terminalPanelMode != .docked {
+        if terminalPanelMode != .docked {
             terminalPanelMode = .docked
             expansionScreenID = nil
             terminalPanelController.setResizable(false)
             applyTerminalAppearance()
         }
-        if reapplyPresentations {
-            for controller in readOnlyDeckPanelControllers { controller.applySettings() }
-        }
+        finishDeckSelectionChange()
+    }
+
+    private func finishDeckSelectionChange() {
         synchronizeModuleRuntimes()
         isFrozen = false
         refreshCoarseCaches()
@@ -210,7 +188,8 @@ extension AppDelegate {
                 readOnlyDeckPanelController(on: step.side).selectForAutoSlide(step.module)
             }
         }
-        deckSelectionsDidAutoSlide(steps.map(\.side))
+        debugLog("deck-auto-slide", steps.map { $0.side.rawValue }.joined(separator: ","))
+        finishDeckSelectionChange()
         return true
     }
 
@@ -314,7 +293,6 @@ extension AppDelegate {
             self.applyCornerRadius()
             self.applyTintOpacity()
             self.applyFont()
-            for controller in self.readOnlyDeckPanelControllers { controller.applySettings() }
             self.applyPanelVisibility()
             view?.setValues(self.currentSettingsValues)
             self.resizeFocusedTerminalIfNeeded()
@@ -420,11 +398,9 @@ extension AppDelegate {
                 collapsedFrame = nil
                 PanelSettings.setActiveModule(.terminal, on: terminalSide)
             }
-            for controller in readOnlyDeckPanelControllers { controller.applySettings() }
             applyPanelVisibility()
         case .deckAutoSlide(let settings):
             PanelSettings.deckAutoSlideSettings = settings
-            for controller in readOnlyDeckPanelControllers { controller.applySettings() }
             synchronizeDeckAutoSlideTimer()
         case .localPorts(let configuration):
             PanelSettings.localPortsConfiguration = configuration
@@ -620,13 +596,6 @@ extension AppDelegate {
         terminalView.font = font
         terminalView.frame = TerminalLayout.contentFrame(
             in: NSRect(origin: .zero, size: panel.frame.size), font: font)
-    }
-
-    func applyPanelOrder() {
-        collapsedFrame = nil
-        isFrozen = false
-        refreshCoarseCaches()
-        runEvaluation()
     }
 
     func applyPanelVisibility() {

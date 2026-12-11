@@ -178,7 +178,11 @@ final class ReadOnlyDeckPanelController:
             ?? "Modules"
         panel.title = "DockDeck \(title)"
         panel.setAccessibilityLabel("DockDeck \(title)")
-        detailPanel?.title = "DockDeck — \(title)"
+        if activeModule == nil || activeModule == .terminal {
+            if detailPanel?.isVisible == true { detailPanel?.close() }
+        } else {
+            detailPanel?.title = "DockDeck — \(title)"
+        }
         presentation.select(
             activeModule,
             direction: direction,

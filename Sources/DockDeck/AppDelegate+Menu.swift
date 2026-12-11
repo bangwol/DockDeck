@@ -73,7 +73,7 @@ extension AppDelegate {
             let terminalSide = configuration.side(containing: .terminal)
         else { return }
         PanelSettings.setActiveModule(.terminal, on: terminalSide)
-        for controller in readOnlyDeckPanelControllers { controller.applySettings() }
+        readOnlyDeckPanelController(on: terminalSide).synchronizeActiveModule()
         refreshCoarseCaches()
         let presence = resolveDockPresence()
 

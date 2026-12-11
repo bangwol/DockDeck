@@ -975,6 +975,31 @@ final class PanelAppearanceTests: XCTestCase {
         XCTAssertEqual(controller.pageIndicatorForTesting, "1/2")
     }
 
+    func testManualSelectionKeepsPageIndicatorsOnBothDecks() {
+        let previousConfiguration = PanelSettings.deckConfiguration
+        let previousLeft = PanelSettings.activeModule(on: .left)
+        let previousRight = PanelSettings.activeModule(on: .right)
+        PanelSettings.deckConfiguration = PanelDeckConfiguration(
+            left: [.battery, .clock], right: [.usage, .weather],
+            enabled: [.battery, .clock, .usage, .weather])
+        PanelSettings.setActiveModule(.weather, on: .right)
+        let app = makeWindowPolicyDelegate()
+        defer {
+            for window in app.readOnlyDeckPanels { window.orderOut(nil) }
+            PanelSettings.deckConfiguration = previousConfiguration
+            PanelSettings.setActiveModule(previousLeft, on: .left)
+            PanelSettings.setActiveModule(previousRight, on: .right)
+        }
+
+        app.leftReadOnlyDeckPanelController.select(.clock)
+        app.rightReadOnlyDeckPanelController.selectPrevious()
+        app.deckSelectionDidChange(on: .right)
+
+        XCTAssertEqual(app.rightReadOnlyDeckPanelController.activeModule, .usage)
+        XCTAssertEqual(app.rightReadOnlyDeckPanelController.pageIndicatorForTesting, "1/2")
+        XCTAssertEqual(app.leftReadOnlyDeckPanelController.pageIndicatorForTesting, "2/2")
+    }
+
     func testTerminalScrollUsesDeckOnlyWhileDocked() {
         XCTAssertEqual(TerminalScrollRoute.resolved(for: .docked), .deck)
         XCTAssertEqual(TerminalScrollRoute.resolved(for: .focused), .terminal)
@@ -1598,6 +1623,33 @@ final class PanelAppearanceTests: XCTestCase {
         controller.select(.weather)
         XCTAssertEqual(detail.title, "DockDeck — " + L10n.text("Weather"))
         detail.close()
+    }
+
+    func testDetailClosesForTerminalOrEmptyDeckAndCanReopen() throws {
+        let previousConfiguration = PanelSettings.deckConfiguration
+        let previousLeft = PanelSettings.activeModule(on: .left)
+        defer {
+            PanelSettings.deckConfiguration = previousConfiguration
+            PanelSettings.setActiveModule(previousLeft, on: .left)
+        }
+        PanelSettings.deckConfiguration = PanelDeckConfiguration(
+            left: [.terminal, .clock], right: [.usage], enabled: [.terminal, .clock, .usage])
+        PanelSettings.setActiveModule(.clock, on: .left)
+        let controller = makeReadOnlyDeckController(side: .left)
+        controller.showDetail()
+        let window = try XCTUnwrap(controller.detailWindowForTesting)
+        defer { window.close() }
+        XCTAssertTrue(window.isVisible)
+
+        controller.select(.terminal)
+        XCTAssertFalse(window.isVisible)
+        controller.select(.clock)
+        controller.showDetail()
+        XCTAssertTrue(window.isVisible)
+
+        PanelSettings.deckConfiguration = .legacy(order: .terminalLeft, enabledPanels: .usage)
+        controller.applySettings()
+        XCTAssertFalse(window.isVisible)
     }
 
     func testReadOnlyDeckAppearanceTracksTheme() {
