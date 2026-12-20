@@ -4,6 +4,39 @@ DockDeck is a pre-1.0 project. Public binaries are technical previews until a
 Developer ID-signed and notarized build is available. The root `VERSION` file is
 the single source of truth for the app's three-part version.
 
+## 0.1.8 preview integration
+
+This preview includes the changes since `v0.1.7-preview.1` in
+[#58](https://github.com/bangwol/DockDeck/pull/58),
+[#59](https://github.com/bangwol/DockDeck/pull/59),
+[#64](https://github.com/bangwol/DockDeck/pull/64),
+[#65](https://github.com/bangwol/DockDeck/pull/65), and
+[#66](https://github.com/bangwol/DockDeck/pull/66).
+
+- [Antigravity](modules/usage.md#antigravity) now requires CLI 1.5.22 or later.
+  Background quota checks use `agy usage --json` to avoid opening a browser
+  when authentication fails. Checks run every 10–20 minutes and allow 10 seconds
+  for the network to reconnect after wake.
+- In **Settings → Decks**, use the drag handles to arrange cards, click a
+  module name to configure it, and expand **Deck Profiles** for saved layouts.
+  Compact panels have a lighter tint and a default corner radius of 15 pt.
+- Press `⇧⌘F` to [find a module](modules/catalog.md#finding-modules-and-settings)
+  and `⌘Return` to open its details. Press `⌘F` to search Settings. Both searches
+  match localized descriptions. Switching to Terminal or clearing a deck
+  closes the previous module's detail window.
+- GitHub Inbox refreshes changed notification pages. Terminal forwards link
+  requests and terminal events through the clipboard guard. SwiftTerm is
+  updated to `1.99.6`.
+- Background Git and Docker queries, redirects and Quick Action URLs have
+  tighter limits. Revoking access clears private GitHub and calendar data.
+  SwiftPM builds inherit fewer environment variables, and preview builds,
+  attestations and publication use separate permissions.
+
+The [v0.1.8-preview.1 release](https://github.com/bangwol/DockDeck/releases/tag/v0.1.8-preview.1)
+provides `DockDeck-0.1.8-macos-universal-unsigned.zip` and its SHA-256 checksum.
+The macOS 13+ app and its Claude bridge include Apple silicon and Intel slices.
+The app remains ad-hoc signed and unnotarized.
+
 ## 0.1.7 preview integration
 
 This preview collects the changes merged since `v0.1.6-preview.1`:
