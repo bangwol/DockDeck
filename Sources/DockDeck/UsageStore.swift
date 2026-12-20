@@ -189,7 +189,7 @@ final class UsageStore: ObservableObject {
             AntigravityUsageCommandProvider().read(cancellation: $0)
         },
         nextAntigravityProbeDelay: @escaping () -> TimeInterval = {
-            TimeInterval.random(in: 900...1_800)
+            ClaudeUsageProbeSchedule.delay(unitValue: Double.random(in: 0...1))
         },
         antigravityProbeQueue: DispatchQueue = DispatchQueue(
             label: "DockDeck.AntigravityUsageProbe", qos: .utility),

@@ -167,7 +167,7 @@ detail window lists all of them. The CLI reports only a rolling placeholder
 reset for an unused limit, so DockDeck shows 100% without a reset time.
 
 A probe runs when the provider is enabled, at launch, and then at a randomized
-15–30 minute interval. On wake, DockDeck gives the network 10 seconds to
+10–20 minute interval. On wake, DockDeck gives the network 10 seconds to
 reconnect before running a due probe. A later scheduled check keeps its
 original time. Click the compact panel, press `⌘R`, or use
 the detail window's refresh button for a manual refresh. Probes stay at least
