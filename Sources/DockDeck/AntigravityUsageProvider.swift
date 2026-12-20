@@ -1,6 +1,6 @@
 import Foundation
 
-/// Parses the JSON that `agy -p /usage --output-format json` prints.
+/// Parses the JSON that `agy usage --json` prints.
 enum AntigravityUsageParser {
     static let signInMessage =
         "Antigravity sign-in required. Run agy in a terminal to sign in, then refresh."
@@ -92,11 +92,10 @@ enum AntigravityUsageParser {
     }
 }
 
-/// Runs the installed, unmodified Antigravity CLI in headless print mode. DockDeck never reads
+/// Runs the installed, unmodified Antigravity quota command. DockDeck never reads
 /// Antigravity credentials and never calls Google endpoints itself.
 struct AntigravityUsageCommandProvider {
-    // A signed-out agy waits 60 s for its own browser sign-in before it reports the failure.
-    static let defaultTimeout: TimeInterval = 75
+    static let defaultTimeout: TimeInterval = 30
 
     var executableURL: URL?
     var probeDirectory = FileManager.default
@@ -129,16 +128,39 @@ struct AntigravityUsageCommandProvider {
             try FileManager.default.createDirectory(
                 at: probeDirectory, withIntermediateDirectories: true,
                 attributes: [.posixPermissions: 0o700])
-            // agy prints its error JSON on stdout and exits 1.
+            // Print mode can launch browser OAuth even with no terminal attached.
+            // Older CLIs must never interpret "usage" as an interactive prompt.
+            let environment = ["AGY_CLI_DISABLE_AUTO_UPDATE": "true"]
+            let version = try BoundedProcessRunner.run(
+                executableURL: executableURL, arguments: ["--version"],
+                currentDirectoryURL: probeDirectory, environmentAdditions: environment,
+                timeout: min(timeout, 3), maximumOutputBytes: 4_096,
+                cancellation: cancellation)
+            guard let installed = CLIVersion(
+                String(decoding: version, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)),
+                installed >= CLIVersion("1.5.22")!
+            else { return .failure(.antigravityUpdateRequired) }
+
+            // Standalone usage can exit 1 with only a plain-text diagnostic. Never
+            // put raw stderr (which may include account or network details) in the UI.
+            var requiresSignIn = false
             let data = try BoundedProcessRunner.run(
-                executableURL: executableURL,
-                arguments: ["-p", "/usage", "--output-format", "json"],
-                currentDirectoryURL: probeDirectory,
-                environmentAdditions: ["AGY_CLI_DISABLE_AUTO_UPDATE": "true"],
+                executableURL: executableURL, arguments: ["usage", "--json"],
+                currentDirectoryURL: probeDirectory, environmentAdditions: environment,
                 timeout: timeout,
                 maximumOutputBytes: 262_144,
                 allowedExitStatuses: [0, 1],
+                onNonZeroExitStderr: { error in
+                    requiresSignIn = String(decoding: error, as: UTF8.self)
+                        .localizedCaseInsensitiveContains("please sign in to view account usage")
+                },
                 cancellation: cancellation)
+            if requiresSignIn {
+                return .failure(.authenticationRequired(AntigravityUsageParser.signInMessage))
+            }
+            guard !data.isEmpty else {
+                return .failure(.transport("Antigravity /usage returned no data"))
+            }
             return AntigravityUsageParser.parse(data, now: now)
         } catch let error as BoundedProcessError {
             let reason: String

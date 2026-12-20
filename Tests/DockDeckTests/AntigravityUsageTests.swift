@@ -85,14 +85,14 @@ final class AntigravityUsageTests: XCTestCase {
 
     // MARK: - Command provider
 
-    func testProviderRunsHeadlessUsageInAPrivateDirectory() throws {
+    func testProviderUsesOnlyTheStandaloneUsageCommandInAPrivateDirectory() throws {
         let fixture = try FakeAntigravityCLI(output: usageOutput(), exitStatus: 0)
         defer { fixture.remove() }
 
         let snapshot = try fixture.provider.read(now: capturedAt).get()
 
         XCTAssertEqual(snapshot.windows.map(\.label), ["5h", "7d"])
-        XCTAssertEqual(try fixture.recorded("args.txt"), "-p\n/usage\n--output-format\njson\n")
+        XCTAssertEqual(try fixture.recorded("args.txt"), "--version\nusage\n--json\n")
         XCTAssertEqual(try fixture.recorded("env.txt"), "true")
         XCTAssertEqual(
             URL(fileURLWithPath: try fixture.recorded("cwd.txt").trimmingCharacters(in: .newlines))
@@ -101,6 +101,42 @@ final class AntigravityUsageTests: XCTestCase {
         let permissions = try FileManager.default.attributesOfItem(
             atPath: fixture.probeDirectory.path)[.posixPermissions] as? NSNumber
         XCTAssertEqual(permissions?.intValue, 0o700)
+    }
+
+    func testProviderNeverFallsBackToPrintModeOnOlderOrUnknownCLIs() throws {
+        for version in ["1.5.17", "1.5.21", "unknown"] {
+            let fixture = try FakeAntigravityCLI(output: usageOutput(), exitStatus: 0, version: version)
+            defer { fixture.remove() }
+
+            guard case .failure(let error) = fixture.provider.read(now: capturedAt)
+            else { return XCTFail("Expected a setup error for \(version)") }
+            XCTAssertTrue(error.localizedDescription.contains("1.5.22"))
+            XCTAssertEqual(try fixture.recorded("args.txt"), "--version\n")
+        }
+    }
+
+    func testStandaloneUsageReportsSignInOnStderrWithoutRetryingInPrintMode() throws {
+        let fixture = try FakeAntigravityCLI(
+            output: Data(), exitStatus: 1, version: "1.5.22",
+            standardError: "Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.")
+        defer { fixture.remove() }
+
+        guard case .failure(.authenticationRequired(let message)) = fixture.provider.read()
+        else { return XCTFail("Expected a sign-in prompt in DockDeck") }
+        XCTAssertEqual(message, AntigravityUsageParser.signInMessage)
+        XCTAssertEqual(try fixture.recorded("args.txt"), "--version\nusage\n--json\n")
+    }
+
+    func testNetworkFailureDoesNotExposeStderrOrPauseForSignIn() throws {
+        let fixture = try FakeAntigravityCLI(
+            output: Data(), exitStatus: 1,
+            standardError: "Error: retrieving quota summary: dial tcp: lookup private-host: no such host")
+        defer { fixture.remove() }
+
+        guard case .failure(.transport(let message)) = fixture.provider.read()
+        else { return XCTFail("Expected a retryable error") }
+        XCTAssertFalse(message.contains("private-host"))
+        XCTAssertEqual(try fixture.recorded("args.txt"), "--version\nusage\n--json\n")
     }
 
     func testProviderReadsTheErrorJSONThatExitsWithStatusOne() throws {
@@ -161,6 +197,23 @@ final class AntigravityUsageTests: XCTestCase {
         XCTAssertEqual(PanelSettings.enabledUsageProviders, [.codex, .antigravity])
     }
 
+    func testWakeDefersDueProbeButAllowsManualRefresh() throws {
+        let probe = AntigravityProbeRecorder(
+            result: AntigravityUsageParser.parse(usageOutput(), now: capturedAt))
+        let (store, queue, _) = try makeStore(probe)
+        defer { store.stop() }
+
+        // The runtime coordinator starts the store again after the display wakes.
+        store.deferAntigravityProbeAfterWake()
+        store.start()
+        queue.sync {}
+        XCTAssertEqual(probe.count, 0)
+        XCTAssertTrue(store.refreshPlan(for: .antigravity).hasPrefix("Next check about"))
+
+        waitForFreshness(.live, in: store) { store.refresh() }
+        XCTAssertEqual(probe.count, 1)
+    }
+
     func testProbeWaitsForItsScheduleAcrossSleepAndManualRefresh() throws {
         let probe = AntigravityProbeRecorder(
             result: AntigravityUsageParser.parse(usageOutput(), now: capturedAt))
@@ -189,7 +242,7 @@ final class AntigravityUsageTests: XCTestCase {
         XCTAssertEqual(first.refreshPlan(for: .antigravity), "Paused until you refresh")
         first.stop()
 
-        // A relaunch must not make agy open its browser sign-in again.
+        // Relaunching the app must preserve the sign-in pause.
         let (second, _, _) = try makeStore(probe, queue: queue, defaults: defaults)
         defer { second.stop() }
         second.start()
@@ -392,19 +445,25 @@ private struct FakeAntigravityCLI {
     let executable: URL
     let probeDirectory: URL
 
-    init(output: Data, exitStatus: Int32) throws {
+    init(output: Data, exitStatus: Int32, version: String = "1.5.31", standardError: String = "") throws {
         directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("DockDeckTests-\(UUID().uuidString)", isDirectory: true)
         executable = directory.appendingPathComponent("agy")
         probeDirectory = directory.appendingPathComponent("probe", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try output.write(to: directory.appendingPathComponent("output.json"))
+        try Data(standardError.utf8).write(to: directory.appendingPathComponent("stderr.txt"))
         let script = """
             #!/bin/sh
-            printf '%s\\n' "$@" > '\(directory.path)/args.txt'
+            printf '%s\\n' "$@" >> '\(directory.path)/args.txt'
+            if [ "$1" = "--version" ]; then
+                echo '\(version)'
+                exit 0
+            fi
             pwd -P > '\(directory.path)/cwd.txt'
             printf '%s' "$AGY_CLI_DISABLE_AUTO_UPDATE" > '\(directory.path)/env.txt'
             cat '\(directory.path)/output.json'
+            cat '\(directory.path)/stderr.txt' >&2
             exit \(exitStatus)
             """
         try Data(script.utf8).write(to: executable)

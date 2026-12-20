@@ -416,6 +416,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func usageDisplayDidWake(_ notification: Notification) {
+        if !usageDisplayAwake { usageStore.deferAntigravityProbeAfterWake() }
         usageDisplayAwake = true
         synchronizeModuleRuntimes()
     }
