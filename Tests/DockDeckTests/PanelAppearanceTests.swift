@@ -342,11 +342,29 @@ final class PanelAppearanceTests: XCTestCase {
                 right: [.usage, .weather],
                 enabled: [.terminal, .usage]))
 
-        model.activateModule(.weather, on: .left, before: .terminal)
+        model.dropModule(.weather, on: .left, onto: .terminal)
 
         XCTAssertEqual(model.enabledModuleDefinitions(on: .left).map(\.id), [.weather, .terminal])
         XCTAssertTrue(model.isEnabled(.weather))
         XCTAssertEqual(model.recentlyActivatedModule, .weather)
+    }
+
+    func testCardDropTakesTargetPositionInBothDirectionsAndPublishesOncePerMove() {
+        let model = makeSettingsModel(configuration: PanelDeckConfiguration(
+            left: [.terminal], right: [.clock, .weather, .usage], enabled: [.terminal, .clock, .weather, .usage]))
+        var changes = 0
+        model.onChange = { _ in changes += 1 }
+
+        model.dropModule(.clock, on: .right, onto: .weather)
+        XCTAssertEqual(model.enabledModuleDefinitions(on: .right).map(\.id), [.weather, .clock, .usage])
+        model.dropModule(.clock, on: .right, onto: .usage)
+        XCTAssertEqual(model.enabledModuleDefinitions(on: .right).map(\.id), [.weather, .usage, .clock])
+        model.dropModule(.clock, on: .right, onto: .weather)
+        XCTAssertEqual(model.enabledModuleDefinitions(on: .right).map(\.id), [.clock, .weather, .usage])
+        model.dropModule(.clock, on: .left, onto: .terminal)
+        model.dropModule(.clock, on: .left, onto: .clock)
+        XCTAssertEqual(model.enabledModuleDefinitions(on: .left).map(\.id), [.clock, .terminal])
+        XCTAssertEqual(changes, 4)
     }
 
     func testModuleAndSettingsSearchRetainEnabledBoundsAndKeyboardSelection() {
@@ -367,6 +385,45 @@ final class PanelAppearanceTests: XCTestCase {
         XCTAssertEqual(settings.sidebarSections(matching: "selected city").flatMap(\.panes), [.weather])
         XCTAssertEqual(settings.sidebarSections(matching: L10n.text("Weather")).flatMap(\.panes), [.weather])
         XCTAssertTrue(settings.sidebarSections(matching: "absentword").isEmpty)
+    }
+
+    func testSettingsAndPickerFindModulesByTheSameDescriptions() {
+        let configuration = PanelDeckConfiguration(
+            left: [.terminal], right: [.usage, .weather], enabled: [.terminal, .usage, .weather])
+        let picker = ModulePickerModel(configuration: configuration, active: [.terminal])
+        let settings = makeSettingsModel(configuration: configuration)
+
+        for query in ["Codex", "claude limits", "ANTIGRAVITY"] {
+            picker.query = query
+            XCTAssertEqual(picker.modules.map(\.id), [.usage])
+            XCTAssertEqual(settings.sidebarSections(matching: query).flatMap(\.panes), [.usage])
+        }
+        picker.query = "selected city"
+        XCTAssertEqual(picker.modules.map(\.id), [.weather])
+        XCTAssertEqual(settings.sidebarSections(matching: "GPU memory").flatMap(\.panes), [.systemStats])
+        XCTAssertEqual(settings.sidebarSections(matching: "deck profiles").flatMap(\.panes), [.decks])
+        XCTAssertEqual(settings.sidebarSections(matching: "  "), settings.sidebarSections)
+    }
+
+    func testPickerKeepsValidSelectionAndDropsHiddenResultsWhenLayoutChanges() {
+        var configuration = PanelDeckConfiguration(
+            left: [.terminal, .usage], right: [.weather], enabled: [.terminal, .usage, .weather])
+        let picker = ModulePickerModel(configuration: configuration, active: [.terminal, .weather])
+        picker.move(1)
+        configuration.move(.usage, to: .right, at: 1)
+        picker.update(configuration: configuration, active: [.terminal, .usage])
+        XCTAssertEqual(picker.selection, .usage)
+        XCTAssertEqual(picker.modules.map(\.id), [.terminal, .weather, .usage])
+        XCTAssertEqual(picker.active, [.terminal, .usage])
+
+        picker.query = "Codex"
+        configuration.setEnabled(false, for: .usage)
+        picker.update(configuration: configuration, active: [.terminal, .weather])
+        XCTAssertTrue(picker.modules.isEmpty)
+        XCTAssertNil(picker.selection)
+        configuration.setEnabled(true, for: .usage)
+        picker.update(configuration: configuration, active: [.terminal, .weather])
+        XCTAssertEqual(picker.selection, .usage)
     }
 
     func testSettingsSidebarSortsEnabledModulesThenTitlesWithoutChangingDeckOrder() {
@@ -439,10 +496,16 @@ final class PanelAppearanceTests: XCTestCase {
 
     func testDeckDragPayloadUsesPlainTextAndRejectsExternalText() {
         let provider = DeckModuleDragPayload.itemProvider(for: .weather)
+        let received = expectation(description: "Weather card received")
 
         XCTAssertTrue(
             provider.hasItemConformingToTypeIdentifier(
                 DeckModuleDragPayload.contentType.identifier))
+        DeckModuleDragPayload.load(from: provider) { module in
+            XCTAssertEqual(module, .weather)
+            received.fulfill()
+        }
+        wait(for: [received], timeout: 1)
         XCTAssertEqual(
             DeckModuleDragPayload.moduleID(from: "dockdeck-module:weather"),
             .weather)
@@ -975,6 +1038,31 @@ final class PanelAppearanceTests: XCTestCase {
         XCTAssertEqual(controller.pageIndicatorForTesting, "1/2")
     }
 
+    func testManualSelectionKeepsPageIndicatorsOnBothDecks() {
+        let previousConfiguration = PanelSettings.deckConfiguration
+        let previousLeft = PanelSettings.activeModule(on: .left)
+        let previousRight = PanelSettings.activeModule(on: .right)
+        PanelSettings.deckConfiguration = PanelDeckConfiguration(
+            left: [.battery, .clock], right: [.usage, .weather],
+            enabled: [.battery, .clock, .usage, .weather])
+        PanelSettings.setActiveModule(.weather, on: .right)
+        let app = makeWindowPolicyDelegate()
+        defer {
+            for window in app.readOnlyDeckPanels { window.orderOut(nil) }
+            PanelSettings.deckConfiguration = previousConfiguration
+            PanelSettings.setActiveModule(previousLeft, on: .left)
+            PanelSettings.setActiveModule(previousRight, on: .right)
+        }
+
+        app.leftReadOnlyDeckPanelController.select(.clock)
+        app.rightReadOnlyDeckPanelController.selectPrevious()
+        app.deckSelectionDidChange(on: .right)
+
+        XCTAssertEqual(app.rightReadOnlyDeckPanelController.activeModule, .usage)
+        XCTAssertEqual(app.rightReadOnlyDeckPanelController.pageIndicatorForTesting, "1/2")
+        XCTAssertEqual(app.leftReadOnlyDeckPanelController.pageIndicatorForTesting, "2/2")
+    }
+
     func testTerminalScrollUsesDeckOnlyWhileDocked() {
         XCTAssertEqual(TerminalScrollRoute.resolved(for: .docked), .deck)
         XCTAssertEqual(TerminalScrollRoute.resolved(for: .focused), .terminal)
@@ -1254,11 +1342,13 @@ final class PanelAppearanceTests: XCTestCase {
             policy.shouldRestart(afterExitAt: finalStart + 0.5))
     }
 
-    func testReadableTerminalUsesStrongerTintThanCompactPanels() {
+    func testCompactPanelsUseLighterAdjustableTintThanReadableTerminal() {
         let compact = PanelAppearance.tintOpacity(base: 0.65, presentation: .compact)
         let readable = PanelAppearance.tintOpacity(base: 0.65, presentation: .readable)
 
-        XCTAssertEqual(compact, 0.247, accuracy: 0.001)
+        XCTAssertEqual(PanelAppearance.tintOpacity(base: 0.2, presentation: .compact), 0.112, accuracy: 0.001)
+        XCTAssertEqual(compact, 0.184, accuracy: 0.001)
+        XCTAssertEqual(PanelAppearance.tintOpacity(base: 1, presentation: .compact), 0.24, accuracy: 0.001)
         XCTAssertEqual(readable, 0.82, accuracy: 0.001)
         XCTAssertGreaterThan(readable, compact)
     }
@@ -1281,6 +1371,9 @@ final class PanelAppearanceTests: XCTestCase {
 
         XCTAssertFalse(controller.panel.ignoresMouseEvents)
         XCTAssertFalse(controller.panel.canBecomeKey)
+        let find = try XCTUnwrap(menu.item(withTitle: L10n.text("Find Module…")))
+        XCTAssertEqual(find.keyEquivalent, "f")
+        XCTAssertEqual(find.keyEquivalentModifierMask, [.command, .shift])
         XCTAssertEqual(
             menu.items.filter { !$0.isSeparatorItem }.map(\.title),
             [
@@ -1598,6 +1691,33 @@ final class PanelAppearanceTests: XCTestCase {
         controller.select(.weather)
         XCTAssertEqual(detail.title, "DockDeck — " + L10n.text("Weather"))
         detail.close()
+    }
+
+    func testDetailClosesForTerminalOrEmptyDeckAndCanReopen() throws {
+        let previousConfiguration = PanelSettings.deckConfiguration
+        let previousLeft = PanelSettings.activeModule(on: .left)
+        defer {
+            PanelSettings.deckConfiguration = previousConfiguration
+            PanelSettings.setActiveModule(previousLeft, on: .left)
+        }
+        PanelSettings.deckConfiguration = PanelDeckConfiguration(
+            left: [.terminal, .clock], right: [.usage], enabled: [.terminal, .clock, .usage])
+        PanelSettings.setActiveModule(.clock, on: .left)
+        let controller = makeReadOnlyDeckController(side: .left)
+        controller.showDetail()
+        let window = try XCTUnwrap(controller.detailWindowForTesting)
+        defer { window.close() }
+        XCTAssertTrue(window.isVisible)
+
+        controller.select(.terminal)
+        XCTAssertFalse(window.isVisible)
+        controller.select(.clock)
+        controller.showDetail()
+        XCTAssertTrue(window.isVisible)
+
+        PanelSettings.deckConfiguration = .legacy(order: .terminalLeft, enabledPanels: .usage)
+        controller.applySettings()
+        XCTAssertFalse(window.isVisible)
     }
 
     func testReadOnlyDeckAppearanceTracksTheme() {

@@ -81,8 +81,9 @@ Settings are divided into **General**, **Modules**, and **Interface**. Active
 cards appear in the Left and Right Decks in cycle order; hidden cards stay in
 the two-column **Inactive Modules** tray.
 
+- Click a module name to open its settings, even when the module is inactive.
 - Drag a card by its `≡` handle to reorder it, move it to the other Deck, or hide
-  it in the tray.
+  it in the tray. The layout changes when you drop the card.
 - Drag an inactive card into a Deck to enable it there.
 - Checking **Show** places a module in the Deck with fewer active cards, with a
   left-side tie break.
@@ -97,7 +98,8 @@ the wheel for module navigation while compact and for terminal scrollback while
 focused or expanded.
 
 Automatic Slide is off by default. Under **Settings → Decks**, mark at least two
-modules in a Deck as **Auto** and choose a 5–300 second interval. Participating
+modules in a Deck as **Auto** and choose a 5–300 second interval. The Deck header
+shows when you need one more selection. Participating
 Decks advance together on one shared timer. Selecting an unchecked module pauses
 that Deck while the other can continue.
 
@@ -116,6 +118,10 @@ their permission hint hide until that mode ends. Terminal sessions keep running.
 Ordinary Dock auto-hide still follows the Dock. Settings uses a normal window
 level and stays in its own desktop Space. The theme picker opens above the deck
 and closes when full-screen or presentation mode starts.
+
+Full-size docked panels have a 15 pt corner radius by default. Docked panels
+use a light theme tint over the macOS material. Adjust both under
+**Settings → Appearance → Panel Surface**.
 
 As Dock magnification leaves less room, each side independently folds from a full
 panel (at least 160 pt) to an 84 pt status capsule, then a 28 pt edge tab. If a tab
@@ -141,6 +147,9 @@ Dock, geometry reads retain the ordinary 3-second cadence.
 | Click Music transport buttons | Previous, play or pause, and next track |
 | Right-click a Deck | Navigate, refresh, or open Settings |
 | `⌘,` | Open Settings |
+| `⌘F` in Settings | Focus the settings search field |
+| `⇧⌘F` in DockDeck | [Find an enabled module](modules/catalog.md#finding-modules-and-settings) |
+| `⌘Return` in Find Module | Open the selected read-only module's detail window |
 | `⌘R` | Refresh eligible visible data |
 | `⌘T` | Open the terminal theme picker |
 | `⌘E` | Toggle large-terminal mode |

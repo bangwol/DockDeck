@@ -178,17 +178,21 @@ error meanings, and the distinction between reachability and service health.
 
 ## Finding modules and settings
 
-**Find Module…** in the app or a module's context menu searches enabled modules.
-The picker shows their side and which are currently displayed. Use Up/Down,
-Return, Escape, or **Open Detail**. Those keys are handled only while the picker
-window is key; Terminal input keeps its own behavior. Settings also searches
-category names and descriptions, including disabled modules. Detail headers
-provide **Module Settings…** and **Diagnostics…** for setup and connection checks.
+Press `⇧⌘F` in DockDeck or choose **Find Module…** in either deck's menu.
+The picker lists enabled modules, shows their side, and marks the ones on screen.
+Use the arrow keys to select a result. Press Return to show it, `⌘Return` to
+open its detail window, or Escape to close the picker. Terminal has no separate
+detail window. Switching a deck to Terminal or emptying it closes its detail window.
+
+In Settings, press `⌘F` to search all categories, including disabled modules.
+Both searches match names and descriptions. Try `Codex` for Usage or `GPU`
+for System Stats. Detail headers provide **Module Settings…** and **Diagnostics…**
+for setup and connection checks.
 `⌘W` closes the active settings, picker, or detail window.
 
 ## Deck profiles
 
-Save up to eight named layouts under **Decks → Saved Deck Profiles**, then switch
+Expand **Settings → Decks → Deck Profiles** to save up to eight named layouts, then switch
 from the **Deck Profiles** app menu. Profiles contain left/right order, enabled
 modules and auto-slide selections/interval. Missing newer modules are added as
 disabled entries when applying an older profile. Module data sources, commands,

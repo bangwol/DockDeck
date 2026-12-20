@@ -16,6 +16,13 @@ enum DeckModuleDragPayload {
         let module = PanelModuleID(rawValue: String(text.dropFirst(prefix.count)))
         return PanelModuleRegistry.definition(for: module) == nil ? nil : module
     }
+
+    static func load(from provider: NSItemProvider, perform: @escaping (PanelModuleID) -> Void) {
+        provider.loadObject(ofClass: NSString.self) { object, _ in
+            guard let text = object as? NSString, let module = moduleID(from: text as String) else { return }
+            DispatchQueue.main.async { perform(module) }
+        }
+    }
 }
 
 struct DecksSettingsView: View {
@@ -24,35 +31,47 @@ struct DecksSettingsView: View {
     @Namespace private var moduleRelocation
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                if let app = NSApp.delegate as? AppDelegate {
-                    DeckProfileControls(store: app.deckProfiles)
-                }
-                DeckAutoSlideControls(model: model)
-
-                HStack(alignment: .top, spacing: 14) {
-                    DeckPreviewCard(
-                        side: .left, model: model, namespace: moduleRelocation)
-                    DeckPreviewCard(
-                        side: .right, model: model, namespace: moduleRelocation)
-                }
-
-                InactiveModulesCard(model: model, namespace: moduleRelocation)
-
-                HStack {
-                    Button(action: model.swapDecks) {
-                        Label(L10n.text("Swap Left and Right Decks"), systemImage: "arrow.left.arrow.right")
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack {
+                        if let app = NSApp.delegate as? AppDelegate {
+                            Button {
+                                model.showsDeckProfiles.toggle()
+                            } label: {
+                                Label(L10n.text("Deck Profiles"), systemImage: model.showsDeckProfiles
+                                    ? "chevron.down" : "chevron.right")
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityValue(L10n.text(model.showsDeckProfiles ? "Expanded" : "Collapsed"))
+                            if let error = app.deckProfiles.loadError, !model.showsDeckProfiles {
+                                Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+                                    .accessibilityLabel(error).help(error)
+                            }
+                        }
+                        Spacer()
+                        Button(action: model.swapDecks) {
+                            Label(L10n.text("Swap Left and Right Decks"), systemImage: "arrow.left.arrow.right")
+                        }
+                        .buttonStyle(.bordered)
                     }
-                    .buttonStyle(.bordered)
-                    Spacer()
-                    Text("Drag the ≡ handle to arrange, activate, or hide modules.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    if model.showsDeckProfiles, let app = NSApp.delegate as? AppDelegate {
+                        DeckProfileControls(store: app.deckProfiles)
+                    }
+                    DeckAutoSlideControls(model: model)
+                    HStack(alignment: .top, spacing: 14) {
+                        DeckPreviewCard(side: .left, model: model, namespace: moduleRelocation)
+                        DeckPreviewCard(side: .right, model: model, namespace: moduleRelocation)
+                    }
+                    InactiveModulesCard(model: model, namespace: moduleRelocation)
                 }
+                .padding(24)
+                .id("deckControls")
+                .animation(relocationAnimation, value: model.values.deckConfiguration)
             }
-            .padding(24)
-            .animation(relocationAnimation, value: model.values.deckConfiguration)
+            .onChange(of: model.showsDeckProfiles) { expanded in
+                if expanded { proxy.scrollTo("deckControls", anchor: .top) }
+            }
         }
     }
 
@@ -66,37 +85,28 @@ private struct DeckAutoSlideControls: View {
 
     var body: some View {
         GroupBox {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Check Auto on at least two enabled cards in the same Deck.")
-                Text(
-                    "Participating Decks advance together. The wheel still visits every "
-                        + "enabled card; a manual-only selection pauses that Deck. Terminal "
-                        + "participates only while compact and idle.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Divider()
+            VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
-                    Text("Interval")
+                    Label(L10n.text("Automatic Slide"), systemImage: "play.square.stack")
+                        .font(.headline)
                     Spacer()
-                    Button("5s") { model.setAutoSlideInterval(5) }
-                        .buttonStyle(.bordered)
-                    Button("10s") { model.setAutoSlideInterval(10) }
-                        .buttonStyle(.bordered)
+                    Button(L10n.text("5s")) { model.setAutoSlideInterval(5) }
+                    Button(L10n.text("10s")) { model.setAutoSlideInterval(10) }
                     HStack(spacing: 4) {
-                        TextField("Seconds", value: interval, format: .number)
+                        TextField(L10n.text("Seconds"), value: interval, format: .number)
                             .multilineTextAlignment(.trailing)
                             .frame(width: 42)
-                        Text("sec")
+                        Text(L10n.text("sec"))
                             .foregroundStyle(.secondary)
-                        Stepper("Auto-slide interval", value: interval, in: intervalRange)
+                        Stepper(L10n.text("Auto-slide interval"), value: interval, in: intervalRange)
                             .labelsHidden()
                     }
                 }
+                Text(L10n.text("Check Auto for at least two modules in one deck. Selecting an unchecked module pauses that deck."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
-            .padding(.vertical, 4)
-        } label: {
-            Label("Automatic Slide", systemImage: "play.square.stack")
-                .font(.headline)
+            .padding(6)
         }
     }
 
@@ -118,13 +128,10 @@ private struct DeckPreviewCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isDropTarget = false
 
-    private var title: String { side == .left ? "Left Deck" : "Right Deck" }
-    private var definitions: [PanelModuleDefinition] {
-        model.enabledModuleDefinitions(on: side)
-    }
-
     var body: some View {
-        GroupBox {
+        let definitions = model.enabledModuleDefinitions(on: side)
+        let autoCount = model.autoSlideModules(on: side).count
+        return GroupBox {
             VStack(spacing: 6) {
                 if definitions.isEmpty {
                     EmptyDeckDropZone(
@@ -132,14 +139,14 @@ private struct DeckPreviewCard: View {
                         targetAnimation: targetAnimation)
                 } else {
                     HStack(spacing: 8) {
-                        Text("MODULE")
+                        Text(L10n.text("Module"))
                         Spacer()
-                        Text("AUTO").frame(width: 36)
-                        Text("SHOW").frame(width: 36)
+                        Text(L10n.text("Auto")).frame(width: 36)
+                        Text(L10n.text("Show")).frame(width: 36)
                     }
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, 8)
 
                     ForEach(definitions) { definition in
                         DeckModuleCard(
@@ -153,20 +160,29 @@ private struct DeckPreviewCard: View {
             .animation(relocationAnimation, value: definitions.map(\.id))
             .frame(maxWidth: .infinity, minHeight: 74, alignment: .top)
         } label: {
-            Label(title, systemImage: "rectangle.stack")
-                .font(.headline)
+            HStack(spacing: 6) {
+                Label(L10n.text(side == .left ? "Left Deck" : "Right Deck"),
+                    systemImage: side == .left ? "rectangle.lefthalf.filled" : "rectangle.righthalf.filled")
+                    .font(.headline)
+                Text("\(definitions.count)").monospacedDigit().foregroundStyle(.secondary)
+                Spacer()
+                if autoCount == 1 {
+                    Label(L10n.text("Auto needs one more"), systemImage: "exclamationmark.circle")
+                        .font(.caption).foregroundStyle(.orange)
+                } else if autoCount > 1 {
+                    Label(String(format: L10n.text("%d selected for Auto"), autoCount), systemImage: "repeat")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
         }
         .frame(maxWidth: .infinity)
         .scaleEffect(isDropTarget ? 1.008 : 1)
         .animation(targetAnimation, value: isDropTarget)
         .onDrop(
             of: [DeckModuleDragPayload.contentType],
-            delegate: DeckModuleDropDelegate(
-                side: side,
-                target: nil,
-                model: model,
-                relocationAnimation: relocationAnimation,
-                isTargeted: $isDropTarget))
+            delegate: DeckModuleDropDelegate(isTargeted: $isDropTarget, animation: relocationAnimation) {
+                model.dropModule($0, on: side, onto: nil)
+            })
     }
 
     private var relocationAnimation: Animation? {
@@ -186,9 +202,9 @@ private struct EmptyDeckDropZone: View {
         VStack(spacing: 5) {
             Image(systemName: "square.and.arrow.down")
                 .font(.title3)
-            Text("Drop modules here")
+            Text(L10n.text("Drop modules here"))
                 .font(.callout.weight(.medium))
-            Text("This side stays hidden while empty.")
+            Text(L10n.text("This side stays hidden while empty."))
                 .font(.caption)
         }
         .foregroundStyle(.secondary)
@@ -206,7 +222,6 @@ private struct EmptyDeckDropZone: View {
                     style: StrokeStyle(lineWidth: isTargeted ? 1.5 : 1, dash: [5, 4])))
         .animation(targetAnimation, value: isTargeted)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Empty deck. Drop modules here. This side stays hidden.")
     }
 }
 
@@ -222,28 +237,27 @@ private struct InactiveModulesCard: View {
     ]
 
     var body: some View {
-        GroupBox {
+        let definitions = model.inactiveModuleDefinitions
+        return GroupBox {
             VStack(alignment: .leading, spacing: 8) {
-                Text(
-                    "Drag into a Deck to activate. Show places a module in the shorter Deck; "
-                        + "ties go left.")
+                Text(L10n.text("Drag a module into either deck. Show adds it to the shorter deck, or to the left if tied."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
-                if model.inactiveModuleDefinitions.isEmpty {
+                if definitions.isEmpty {
                     VStack(spacing: 5) {
                         Image(systemName: "checkmark.circle")
                             .font(.title3)
-                        Text("All modules are active")
+                        Text(L10n.text("All modules are active"))
                             .font(.callout.weight(.medium))
-                        Text("Drop a Deck card here to hide it.")
+                        Text(L10n.text("Drop a deck card here to hide it."))
                             .font(.caption)
                     }
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 70)
                 } else {
                     LazyVGrid(columns: columns, spacing: 6) {
-                        ForEach(model.inactiveModuleDefinitions) { definition in
+                        ForEach(definitions) { definition in
                             InactiveDeckModuleCard(
                                 definition: definition,
                                 model: model,
@@ -253,10 +267,12 @@ private struct InactiveModulesCard: View {
                 }
             }
             .padding(.vertical, 4)
-            .animation(relocationAnimation, value: model.inactiveModuleDefinitions.map(\.id))
+            .animation(relocationAnimation, value: definitions.map(\.id))
         } label: {
-            Label("Inactive Modules", systemImage: "archivebox")
-                .font(.headline)
+            HStack(spacing: 6) {
+                Label(L10n.text("Inactive Modules"), systemImage: "archivebox").font(.headline)
+                Text("\(definitions.count)").monospacedDigit().foregroundStyle(.secondary)
+            }
         }
         .scaleEffect(isDropTarget ? 1.004 : 1)
         .overlay(
@@ -267,10 +283,9 @@ private struct InactiveModulesCard: View {
         .animation(targetAnimation, value: isDropTarget)
         .onDrop(
             of: [DeckModuleDragPayload.contentType],
-            delegate: InactiveModuleDropDelegate(
-                model: model,
-                relocationAnimation: relocationAnimation,
-                isTargeted: $isDropTarget))
+            delegate: DeckModuleDropDelegate(isTargeted: $isDropTarget, animation: relocationAnimation) {
+                model.setEnabled(false, for: $0)
+            })
     }
 
     private var relocationAnimation: Animation? {
@@ -282,6 +297,57 @@ private struct InactiveModulesCard: View {
     }
 }
 
+private struct DeckModuleLabel: View {
+    let definition: PanelModuleDefinition
+    let model: SettingsPanelModel
+
+    var body: some View {
+        let enabled = model.isEnabled(definition.id)
+        let configure = String(format: L10n.text("Configure %@…"), definition.displayTitle)
+        Image(systemName: "line.3.horizontal")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .frame(width: 18, height: 28)
+            .contentShape(Rectangle())
+            .onDrag {
+                DeckModuleDragPayload.itemProvider(for: definition.id)
+            } preview: {
+                DeckModuleDragPreview(definition: definition, isEnabled: enabled)
+            }
+            .accessibilityLabel(String(format: L10n.text("Drag %@"), definition.displayTitle))
+            .help(L10n.text("Drag to reorder, move or hide this module."))
+        Button {
+            if let pane = definition.settingsPane { model.selectPane(pane) }
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: definition.symbolName)
+                    .foregroundStyle(enabled ? Color.accentColor : Color.secondary)
+                    .frame(width: 18)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(definition.displayTitle)
+                        .fontWeight(.medium)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                    Text(definition.displaySubtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .allowsTightening(true)
+                        .lineLimit(2)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.secondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(definition.settingsPane == nil)
+        .accessibilityLabel(configure)
+        .help(configure)
+    }
+}
+
 private struct InactiveDeckModuleCard: View {
     let definition: PanelModuleDefinition
     @ObservedObject var model: SettingsPanelModel
@@ -290,33 +356,9 @@ private struct InactiveDeckModuleCard: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "line.3.horizontal")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
-                .frame(width: 18, height: 28)
-                .contentShape(Rectangle())
-                .onDrag {
-                    DeckModuleDragPayload.itemProvider(for: definition.id)
-                } preview: {
-                    DeckModuleDragPreview(definition: definition, isEnabled: false)
-                }
-                .accessibilityLabel("Drag \(definition.displayTitle)")
-            Image(systemName: definition.symbolName)
-                .frame(width: 18)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(definition.displayTitle)
-                    .fontWeight(.medium)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .allowsTightening(true)
-                Text(definition.subtitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
-            Spacer()
+            DeckModuleLabel(definition: definition, model: model)
             Toggle(
-                "Show \(definition.displayTitle)",
+                String(format: L10n.text("Show %@"), definition.displayTitle),
                 isOn: Binding(
                     get: { false },
                     set: { enabled in
@@ -328,7 +370,7 @@ private struct InactiveDeckModuleCard: View {
                 .labelsHidden()
                 .toggleStyle(.checkbox)
                 .frame(width: 36)
-                .help("Show in the Deck with fewer active modules")
+                .help(L10n.text("Show in the Deck with fewer active modules"))
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 7)
@@ -338,37 +380,35 @@ private struct InactiveDeckModuleCard: View {
         .overlay(
             RoundedRectangle(cornerRadius: 8)
                 .stroke(Color.primary.opacity(0.07), lineWidth: 1))
-        .opacity(0.72)
         .matchedGeometryEffect(id: definition.id, in: namespace)
         .transition(.scale(scale: 0.97).combined(with: .opacity))
         .contentShape(Rectangle())
         .contextMenu {
             if let pane = definition.settingsPane {
-                Button("Configure \(definition.displayTitle)…") { model.selectPane(pane) }
+                Button(String(format: L10n.text("Configure %@…"), definition.displayTitle)) { model.selectPane(pane) }
                 Divider()
             }
-            Button("Show in Left Deck") {
+            Button(L10n.text("Show in Left Deck")) {
                 withAnimation(relocationAnimation) {
                     model.activateModule(definition.id, on: .left)
                 }
             }
-            Button("Show in Right Deck") {
+            Button(L10n.text("Show in Right Deck")) {
                 withAnimation(relocationAnimation) {
                     model.activateModule(definition.id, on: .right)
                 }
             }
         }
-        .accessibilityAction(named: Text("Show in Left Deck")) {
+        .accessibilityAction(named: Text(L10n.text("Show in Left Deck"))) {
             withAnimation(relocationAnimation) {
                 model.activateModule(definition.id, on: .left)
             }
         }
-        .accessibilityAction(named: Text("Show in Right Deck")) {
+        .accessibilityAction(named: Text(L10n.text("Show in Right Deck"))) {
             withAnimation(relocationAnimation) {
                 model.activateModule(definition.id, on: .right)
             }
         }
-        .help("Drag the ≡ handle into a Deck, or check Show to activate")
     }
 
     private var relocationAnimation: Animation? {
@@ -386,33 +426,9 @@ private struct DeckModuleCard: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "line.3.horizontal")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
-                .frame(width: 18, height: 28)
-                .contentShape(Rectangle())
-                .onDrag {
-                    DeckModuleDragPayload.itemProvider(for: definition.id)
-                } preview: {
-                    DeckModuleDragPreview(definition: definition, isEnabled: isEnabled)
-                }
-                .accessibilityLabel("Drag \(definition.displayTitle)")
-            Image(systemName: definition.symbolName)
-                .frame(width: 18)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(definition.displayTitle)
-                    .fontWeight(.medium)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .allowsTightening(true)
-                Text(definition.subtitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
-            Spacer()
+            DeckModuleLabel(definition: definition, model: model)
             Toggle(
-                "Automatically slide \(definition.displayTitle)",
+                String(format: L10n.text("Automatically slide %@"), definition.displayTitle),
                 isOn: Binding(
                     get: { model.isAutoSliding(definition.id) },
                     set: { model.setAutoSlideEnabled($0, for: definition.id) }))
@@ -422,7 +438,7 @@ private struct DeckModuleCard: View {
                 .disabled(!isEnabled)
                 .help(autoSlideHelp)
             Toggle(
-                "Show \(definition.displayTitle)",
+                String(format: L10n.text("Show %@"), definition.displayTitle),
                 isOn: Binding(
                     get: { model.isEnabled(definition.id) },
                     set: { enabled in
@@ -436,8 +452,8 @@ private struct DeckModuleCard: View {
                 .disabled(!model.canDisable(definition.id))
                 .help(
                     model.canDisable(definition.id)
-                        ? "Run and show \(definition.displayTitle)"
-                        : "DockDeck keeps one module enabled so Settings remains accessible")
+                        ? String(format: L10n.text("Run and show %@"), definition.displayTitle)
+                        : L10n.text("Keep at least one module enabled to access Settings."))
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 7)
@@ -468,57 +484,55 @@ private struct DeckModuleCard: View {
         .contentShape(Rectangle())
         .onDrop(
             of: [DeckModuleDragPayload.contentType],
-            delegate: DeckModuleDropDelegate(
-                side: side,
-                target: definition.id,
-                model: model,
-                relocationAnimation: relocationAnimation,
-                isTargeted: $isDropTarget))
+            delegate: DeckModuleDropDelegate(isTargeted: $isDropTarget, animation: relocationAnimation) {
+                model.dropModule($0, on: side, onto: definition.id)
+            })
         .contextMenu {
             if let pane = definition.settingsPane {
-                Button("Configure \(definition.displayTitle)…") { model.selectPane(pane) }
+                Button(String(format: L10n.text("Configure %@…"), definition.displayTitle)) { model.selectPane(pane) }
                 Divider()
             }
             let destination = side.opposite
-            Button("Move to \(destination == .left ? "Left" : "Right") Deck") {
+            Button(moveTitle) {
                 withAnimation(relocationAnimation) {
                     model.moveModule(definition.id, to: destination)
                 }
             }
-            Button("Move to Inactive Modules") {
+            Button(L10n.text("Move to Inactive Modules")) {
                 withAnimation(relocationAnimation) {
                     model.setEnabled(false, for: definition.id)
                 }
             }
             .disabled(!model.canDisable(definition.id))
             Divider()
-            Button("Move Up") { model.moveModuleUp(definition.id) }
+            Button(L10n.text("Move Up")) { model.moveModuleUp(definition.id) }
                 .disabled(!model.canMoveModuleUp(definition.id))
-            Button("Move Down") { model.moveModuleDown(definition.id) }
+            Button(L10n.text("Move Down")) { model.moveModuleDown(definition.id) }
                 .disabled(!model.canMoveModuleDown(definition.id))
         }
-        .accessibilityAction(
-            named: Text("Move to \(side.opposite == .left ? "Left" : "Right") Deck")
-        ) {
+        .accessibilityAction(named: Text(moveTitle)) {
             withAnimation(relocationAnimation) {
                 model.moveModule(definition.id, to: side.opposite)
             }
         }
-        .accessibilityAction(named: Text("Move to Inactive Modules")) {
+        .accessibilityAction(named: Text(L10n.text("Move to Inactive Modules"))) {
             guard model.canDisable(definition.id) else { return }
             withAnimation(relocationAnimation) {
                 model.setEnabled(false, for: definition.id)
             }
         }
-        .help("Drag the ≡ handle to move or reorder \(definition.displayTitle)")
+    }
+
+    private var moveTitle: String {
+        L10n.text(side.opposite == .left ? "Move to Left Deck" : "Move to Right Deck")
     }
 
     private var isEnabled: Bool { model.isEnabled(definition.id) }
     private var autoSlideHelp: String {
         if definition.id == .terminal {
-            return "Include Terminal while compact and idle; focusing it pauses automatic slides"
+            return L10n.text("Terminal slides only while compact and idle.")
         }
-        return "Include \(definition.displayTitle) in automatic slides"
+        return String(format: L10n.text("Automatically slide %@"), definition.displayTitle)
     }
     private var isRecentlyActivated: Bool {
         !reduceMotion && model.recentlyActivatedModule == definition.id
@@ -550,7 +564,7 @@ private struct DeckModuleDragPreview: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(definition.displayTitle)
                     .fontWeight(.semibold)
-                Text(definition.subtitle)
+                Text(definition.displaySubtitle)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -568,68 +582,9 @@ private struct DeckModuleDragPreview: View {
 }
 
 private struct DeckModuleDropDelegate: DropDelegate {
-    let side: PanelSide
-    let target: PanelModuleID?
-    let model: SettingsPanelModel
-    let relocationAnimation: Animation?
     @Binding var isTargeted: Bool
-
-    func validateDrop(info: DropInfo) -> Bool {
-        info.hasItemsConforming(to: [DeckModuleDragPayload.contentType])
-    }
-
-    func dropUpdated(info: DropInfo) -> DropProposal? {
-        DropProposal(operation: .move)
-    }
-
-    func dropEntered(info: DropInfo) {
-        isTargeted = true
-        guard target != nil else { return }
-        moveModule(from: info, onlyWhileTargeted: true)
-    }
-
-    func dropExited(info: DropInfo) {
-        isTargeted = false
-    }
-
-    func performDrop(info: DropInfo) -> Bool {
-        isTargeted = false
-        return moveModule(from: info, onlyWhileTargeted: false)
-    }
-
-    @discardableResult
-    private func moveModule(from info: DropInfo, onlyWhileTargeted: Bool) -> Bool {
-        guard
-            let provider = info.itemProviders(
-                for: [DeckModuleDragPayload.contentType]
-            ).first
-        else { return false }
-
-        provider.loadObject(ofClass: NSString.self) { object, _ in
-            guard let text = object as? NSString,
-                let module = DeckModuleDragPayload.moduleID(from: text as String)
-            else { return }
-            DispatchQueue.main.async {
-                guard !onlyWhileTargeted
-                    || (isTargeted && model.isEnabled(module))
-                else { return }
-                withAnimation(relocationAnimation) {
-                    if model.isEnabled(module) {
-                        model.moveModule(module, to: side, before: target)
-                    } else {
-                        model.activateModule(module, on: side, before: target)
-                    }
-                }
-            }
-        }
-        return true
-    }
-}
-
-private struct InactiveModuleDropDelegate: DropDelegate {
-    let model: SettingsPanelModel
-    let relocationAnimation: Animation?
-    @Binding var isTargeted: Bool
+    let animation: Animation?
+    let onDrop: (PanelModuleID) -> Void
 
     func validateDrop(info: DropInfo) -> Bool {
         info.hasItemsConforming(to: [DeckModuleDragPayload.contentType])
@@ -655,15 +610,8 @@ private struct InactiveModuleDropDelegate: DropDelegate {
             ).first
         else { return false }
 
-        provider.loadObject(ofClass: NSString.self) { object, _ in
-            guard let text = object as? NSString,
-                let module = DeckModuleDragPayload.moduleID(from: text as String)
-            else { return }
-            DispatchQueue.main.async {
-                withAnimation(relocationAnimation) {
-                    model.setEnabled(false, for: module)
-                }
-            }
+        DeckModuleDragPayload.load(from: provider) { module in
+            withAnimation(animation) { onDrop(module) }
         }
         return true
     }

@@ -142,7 +142,9 @@ struct DeckProfileControls: View {
                 ForEach(store.archive.profiles) { profile in
                     HStack {
                         Button(profile.name) { (NSApp.delegate as? AppDelegate)?.applyDeckProfile(profile) }
-                        Text("\(profile.configuration.enabled.count) modules").font(.caption).foregroundStyle(.secondary)
+                            .lineLimit(1).truncationMode(.middle).help(profile.name)
+                        Text(String(format: L10n.text("Modules: %d"), profile.configuration.enabled.count))
+                            .font(.caption).foregroundStyle(.secondary).fixedSize()
                         Spacer()
                         Button(L10n.text("Remove")) { perform { try store.remove(profile.id) } }
                     }
@@ -151,7 +153,7 @@ struct DeckProfileControls: View {
                     Button(L10n.text("Export…"), action: exportProfiles).disabled(store.loadError != nil)
                     Button(L10n.text("Import…"), action: importProfiles)
                 }
-                Text("Profiles save layout and auto-slide only. A running Terminal session stays alive when a profile hides it, until Terminal is enabled again or the app quits. Other hidden modules stop normally.")
+                Text(L10n.text("Profiles save the layout and automatic slide settings. Hiding Terminal with a profile keeps its session running. Other hidden modules stop."))
                     .font(.caption).foregroundStyle(.secondary)
                 if let message = error ?? store.loadError { Text(message).font(.caption).foregroundStyle(.red) }
             }.padding(.top, 4)

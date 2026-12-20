@@ -120,6 +120,7 @@ struct PanelModuleDefinition: Identifiable, Equatable {
     let symbolName: String
     let settingsPane: SettingsPaneID?
     var displayTitle: String { L10n.text(title) }
+    var displaySubtitle: String { L10n.text(subtitle) }
 }
 
 enum SettingsSidebarSectionID: String {

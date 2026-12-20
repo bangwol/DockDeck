@@ -7,6 +7,7 @@ final class SettingsPanelModel: ObservableObject {
     }
     @Published private(set) var values: SettingsPanelValues
     @Published private(set) var recentlyActivatedModule: PanelModuleID?
+    @Published var showsDeckProfiles = false
 
     let fontNames: [String]
 
@@ -62,9 +63,11 @@ final class SettingsPanelModel: ObservableObject {
     }
 
     func sidebarSections(matching query: String) -> [SettingsSidebarSection] {
-        sidebarSections.compactMap { section in
+        guard !query.isEmpty else { return sidebarSections }
+        let search = ModuleSearch(query)
+        return sidebarSections.compactMap { section in
             let panes = section.panes.filter {
-                ModuleSearch.matches(query, text: "\($0.titleKey) \($0.subtitleKey) \($0.title) \($0.subtitle) \($0.rawValue)")
+                search.matches(pane: $0, module: moduleDefinition(for: $0))
             }
             return panes.isEmpty ? nil : SettingsSidebarSection(id: section.id, title: section.title, panes: panes)
         }
@@ -106,7 +109,7 @@ final class SettingsPanelModel: ObservableObject {
 
     func canDisable(_ module: PanelModuleID) -> Bool {
         !isEnabled(module)
-            || moduleDefinitions.contains { $0.id != module && isEnabled($0.id) }
+            || PanelModuleRegistry.all.contains { $0.id != module && isEnabled($0.id) }
     }
 
     func selectPane(_ pane: SettingsPaneID) {
@@ -159,6 +162,17 @@ final class SettingsPanelModel: ObservableObject {
         var settings = values.deckAutoSlide
         settings.interval = interval
         publishDeckAutoSlide(settings)
+    }
+
+    func dropModule(_ module: PanelModuleID, on side: PanelSide, onto target: PanelModuleID?) {
+        let modules = values.deckConfiguration.enabledModules(on: side)
+        if let target, let from = modules.firstIndex(of: module),
+            let to = modules.firstIndex(of: target), from < to
+        {
+            moveModule(module, to: side, before: modules.dropFirst(to + 1).first)
+        } else {
+            activateModule(module, on: side, before: target)
+        }
     }
 
     func moveModule(

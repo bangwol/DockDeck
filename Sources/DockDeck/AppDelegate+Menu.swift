@@ -31,7 +31,7 @@ extension AppDelegate {
         appMenu.addItem(
             withTitle: L10n.text("Settings…"), action: #selector(toggleSettingsPanel(_:)), keyEquivalent: ","
         )
-        appMenu.addItem(withTitle: L10n.text("Find Module…"), action: #selector(showModulePicker(_:)), keyEquivalent: "")
+        appMenu.addItem(Self.findModuleMenuItem(target: self))
         let actionsItem = NSMenuItem(title: L10n.text("Quick Actions"), action: nil, keyEquivalent: "")
         actionsItem.submenu = quickActionsMenu
         quickActionsMenu.delegate = self
@@ -67,13 +67,22 @@ extension AppDelegate {
         NSApp.mainMenu = mainMenu
     }
 
+    static func findModuleMenuItem(target: AnyObject?) -> NSMenuItem {
+        let item = NSMenuItem(
+            title: L10n.text("Find Module…"), action: #selector(AppDelegate.showModulePicker(_:)), keyEquivalent: "f")
+        item.keyEquivalentModifierMask = [.command, .shift]
+        item.target = target
+        return item
+    }
+
     @objc func toggleExpanded(_ sender: Any?) {
         let configuration = PanelSettings.deckConfiguration
         guard configuration.contains(.terminal),
             let terminalSide = configuration.side(containing: .terminal)
         else { return }
         PanelSettings.setActiveModule(.terminal, on: terminalSide)
-        for controller in readOnlyDeckPanelControllers { controller.applySettings() }
+        readOnlyDeckPanelController(on: terminalSide).synchronizeActiveModule()
+        modulePickerController?.refreshIfVisible()
         refreshCoarseCaches()
         let presence = resolveDockPresence()
 
@@ -198,7 +207,10 @@ extension AppDelegate: NSMenuDelegate {
         applyDeckProfile(profile)
     }
 
-    @objc func manageDeckProfiles(_ sender: Any?) { openSettingsPane(.decks) }
+    @objc func manageDeckProfiles(_ sender: Any?) {
+        openSettingsPane(.decks)
+        (settingsPanel?.contentView as? SettingsPanelView)?.showDeckProfiles()
+    }
 
     @objc func toggleLoginItem(_ sender: Any?) {
         loginItem.refresh()

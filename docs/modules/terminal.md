@@ -40,6 +40,7 @@ processes and daemons detached into another session are not stopped.
 | `⌘E` | Toggle the manual large terminal mode |
 | `⌘T` | Open the theme picker |
 | `⌘,` | Open the shared settings panel |
+| `⇧⌘F` | Find an enabled module |
 | `⌘R` | Refresh active module data and Dock layout |
 | `⌘W` | Close the Settings window or theme picker |
 | `⌘Q` | Quit DockDeck |

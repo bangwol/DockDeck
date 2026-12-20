@@ -24,7 +24,7 @@ enum PanelAppearance {
         let bounded = min(max(base, 0), 1)
         switch presentation {
         case .compact:
-            return min(max(bounded * 0.38, 0.16), 0.34)
+            return 0.08 + bounded * 0.16
         case .readable:
             return min(max(bounded + 0.16, 0.82), 0.94)
         }
