@@ -119,6 +119,10 @@ Ordinary Dock auto-hide still follows the Dock. Settings uses a normal window
 level and stays in its own desktop Space. The theme picker opens above the deck
 and closes when full-screen or presentation mode starts.
 
+Full-size docked panels have a 15 pt corner radius by default. Docked panels
+use a light theme tint over the macOS material. Adjust both under
+**Settings → Appearance → Panel Surface**.
+
 As Dock magnification leaves less room, each side independently folds from a full
 panel (at least 160 pt) to an 84 pt status capsule, then a 28 pt edge tab. If a tab
 cannot fit beside the Dock, it moves just above the Dock at the screen edge.

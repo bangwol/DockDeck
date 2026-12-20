@@ -5,7 +5,7 @@ enum TerminalTheme {
     static let minimumFontSize: CGFloat = 9
     static let maximumFontSize: CGFloat = 14
     static let padding: CGFloat = 8
-    static let defaultCornerRadius: CGFloat = 12
+    static let defaultCornerRadius: CGFloat = 15
 
     static let systemFontName = "__system__"
 

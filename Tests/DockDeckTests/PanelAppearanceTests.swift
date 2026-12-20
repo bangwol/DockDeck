@@ -1342,11 +1342,13 @@ final class PanelAppearanceTests: XCTestCase {
             policy.shouldRestart(afterExitAt: finalStart + 0.5))
     }
 
-    func testReadableTerminalUsesStrongerTintThanCompactPanels() {
+    func testCompactPanelsUseLighterAdjustableTintThanReadableTerminal() {
         let compact = PanelAppearance.tintOpacity(base: 0.65, presentation: .compact)
         let readable = PanelAppearance.tintOpacity(base: 0.65, presentation: .readable)
 
-        XCTAssertEqual(compact, 0.247, accuracy: 0.001)
+        XCTAssertEqual(PanelAppearance.tintOpacity(base: 0.2, presentation: .compact), 0.112, accuracy: 0.001)
+        XCTAssertEqual(compact, 0.184, accuracy: 0.001)
+        XCTAssertEqual(PanelAppearance.tintOpacity(base: 1, presentation: .compact), 0.24, accuracy: 0.001)
         XCTAssertEqual(readable, 0.82, accuracy: 0.001)
         XCTAssertGreaterThan(readable, compact)
     }
