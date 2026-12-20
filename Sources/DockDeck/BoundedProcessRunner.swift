@@ -21,6 +21,7 @@ enum BoundedProcessRunner {
         timeout: TimeInterval = 8,
         maximumOutputBytes: Int = defaultMaximumOutputBytes,
         allowedExitStatuses: Set<Int32> = [0],
+        onNonZeroExitStderr: ((Data) -> Void)? = nil,
         cancellation: Progress? = nil,
         diagnosticSource: ProcessDiagnosticSource = .other,
         lifetime: BoundedProcessLifetime = .shared
@@ -55,7 +56,8 @@ enum BoundedProcessRunner {
         process.standardOutput = outputPipe
         process.standardError = errorPipe
 
-        let capture = BoundedProcessCapture(limit: maximumOutputBytes)
+        let capture = BoundedProcessCapture(
+            limit: maximumOutputBytes, captureStderr: onNonZeroExitStderr != nil)
         let collector = BoundedProcessCollector(
             outputHandle: outputPipe.fileHandleForReading,
             errorHandle: errorPipe.fileHandleForReading,
@@ -95,6 +97,9 @@ enum BoundedProcessRunner {
         if capture.exceededLimit {
             failure = .outputTooLarge
             throw BoundedProcessError.outputTooLarge
+        }
+        if process.terminationStatus != 0 {
+            onNonZeroExitStderr?(capture.standardError)
         }
         guard allowedExitStatuses.contains(process.terminationStatus) else {
             failure = .nonZeroExit(process.terminationStatus)
@@ -197,13 +202,18 @@ private final class BoundedProcessCapture {
     private let lock = NSLock()
     private let limit: Int
     private var storedOutput = Data()
+    private var storedError: Data?
     private var storedByteCount = 0
     private var didExceedLimit = false
 
     var output: Data { lock.withLock { storedOutput } }
+    var standardError: Data { lock.withLock { storedError ?? Data() } }
     var exceededLimit: Bool { lock.withLock { didExceedLimit } }
 
-    init(limit: Int) { self.limit = max(limit, 0) }
+    init(limit: Int, captureStderr: Bool) {
+        self.limit = max(limit, 0)
+        if captureStderr { storedError = Data() }
+    }
 
     func appendOutput(_ data: Data) -> Bool {
         append(data, capturesOutput: true)
@@ -218,7 +228,11 @@ private final class BoundedProcessCapture {
             guard !data.isEmpty else { return false }
             let wasWithinLimit = !didExceedLimit
             let remaining = max(limit - storedByteCount, 0)
-            if capturesOutput { storedOutput.append(data.prefix(remaining)) }
+            if capturesOutput {
+                storedOutput.append(data.prefix(remaining))
+            } else {
+                storedError?.append(data.prefix(remaining))
+            }
             storedByteCount += min(data.count, remaining)
             if data.count > remaining { didExceedLimit = true }
             return wasWithinLimit && didExceedLimit

@@ -103,6 +103,7 @@ enum UsageProviderError: LocalizedError {
     case executableNotFound
     case claudeExecutableNotFound
     case antigravityExecutableNotFound
+    case antigravityUpdateRequired
     case bridgeNotInstalled
     case authenticationRequired(String)
     case invalidResponse(String)
@@ -116,6 +117,8 @@ enum UsageProviderError: LocalizedError {
             "Claude Code executable not found"
         case .antigravityExecutableNotFound:
             "Antigravity CLI (agy) executable not found"
+        case .antigravityUpdateRequired:
+            "Update Antigravity CLI (agy) to 1.5.22 or later to check usage."
         case .bridgeNotInstalled:
             "Claude Code status-line bridge cache not found"
         case .authenticationRequired(let message), .invalidResponse(let message),
@@ -164,7 +167,7 @@ final class UsageStore: ObservableObject {
     private var antigravityProbeTimer: Timer?
     private var antigravityProbeCancellation: Progress?
     private var antigravityProbeGeneration = 0
-    // Wall-clock times, so a probe that came due while the Mac slept runs on wake.
+    // Wall-clock times include time spent asleep.
     private var lastAntigravityProbeAt = Date.distantPast
     private var nextAntigravityProbeAt = Date.distantPast
     private var started = false
@@ -186,7 +189,7 @@ final class UsageStore: ObservableObject {
             AntigravityUsageCommandProvider().read(cancellation: $0)
         },
         nextAntigravityProbeDelay: @escaping () -> TimeInterval = {
-            TimeInterval.random(in: 900...1_800)
+            ClaudeUsageProbeSchedule.delay(unitValue: Double.random(in: 0...1))
         },
         antigravityProbeQueue: DispatchQueue = DispatchQueue(
             label: "DockDeck.AntigravityUsageProbe", qos: .utility),
@@ -350,6 +353,7 @@ final class UsageStore: ObservableObject {
             cancelAntigravityProbe()
             return
         }
+        deferAntigravityProbeAfterWake()
         if enabledProviderIDs.contains(.codex) { codexProvider.refresh() }
         if enabledProviderIDs.contains(.claude) {
             refreshClaudeBridge()
@@ -572,8 +576,13 @@ final class UsageStore: ObservableObject {
         claudeProbeTimer = timer
     }
 
-    // A signed-out agy opens its browser sign-in on every run, so an authentication failure
-    // stops background probes (across launches) until the user refreshes or re-enables it.
+    // Give DNS time to recover without moving a later check forward. Manual refresh
+    // clears this deadline but still respects the minimum interval between launches.
+    func deferAntigravityProbeAfterWake() {
+        nextAntigravityProbeAt = max(nextAntigravityProbeAt, Date(timeIntervalSinceNow: 10))
+    }
+
+    // Wait for the user to sign in and explicitly refresh, even across launches.
     private var antigravityProbePaused: Bool {
         get { defaults.bool(forKey: Self.antigravityProbePausedKey) }
         set {
@@ -665,7 +674,7 @@ final class UsageStore: ObservableObject {
             let freshness: UsageFreshness
             switch error {
             case .bridgeNotInstalled, .executableNotFound, .claudeExecutableNotFound,
-                .antigravityExecutableNotFound:
+                .antigravityExecutableNotFound, .antigravityUpdateRequired:
                 freshness = .setupRequired
             case .authenticationRequired:
                 freshness = .signIn

@@ -135,14 +135,15 @@ and a manual refresh button. Manual refresh retains the existing probe cooldown.
 ## Antigravity
 
 Enable **Antigravity** under **Settings → Usage → Providers** to show Google
-Antigravity plan limits. DockDeck then runs the installed official Antigravity
-CLI in headless print mode and reads the JSON it prints:
+Antigravity plan limits. DockDeck checks `agy --version` and uses the
+[standalone quota command](https://antigravity.google/docs/cli/commands/usage/)
+in the official Antigravity CLI 1.5.22 or later.
 
 ```text
-agy -p /usage --output-format json
+agy usage --json
 ```
 
-The command answers locally without starting a model turn or saving a
+The CLI fetches quota data without starting a model turn or saving a
 conversation. DockDeck does not read Antigravity tokens or the macOS Keychain
 item, and it does not call Google endpoints itself. As of 2026-12-02, Google's
 [Antigravity FAQ](https://antigravity.google/docs/faq) and
@@ -154,7 +155,9 @@ the current terms before enabling the provider.
 
 DockDeck looks for `agy` in `/opt/homebrew/bin`, `/usr/local/bin`,
 `~/.local/bin`, and then `PATH`. Set `DOCKDECK_ANTIGRAVITY_PATH` to use another
-location. The provider shows `SET UP` when the CLI is missing. Its mark is the
+location. The provider shows `SET UP` if the CLI is missing, too old, or has
+an unrecognized version. DockDeck never falls back to print mode, which can
+open a browser when silent authentication fails. The provider uses the
 installed Antigravity app's icon, or a letter when the app is not installed.
 
 The panel shows the Gemini 5-hour and weekly limits. Limits for third-party
@@ -164,19 +167,20 @@ detail window lists all of them. The CLI reports only a rolling placeholder
 reset for an unused limit, so DockDeck shows 100% without a reset time.
 
 A probe runs when the provider is enabled, at launch, and then at a randomized
-15–30 minute interval. Waking the display or unlocking the session runs a probe
-only if that interval has passed. Click the compact panel, press `⌘R`, or use
-the detail window's refresh button for a manual refresh; launches stay at least
+10–20 minute interval. On wake, DockDeck gives the network 10 seconds to
+reconnect before running a due probe. A later scheduled check keeps its
+original time. Click the compact panel, press `⌘R`, or use
+the detail window's refresh button for a manual refresh. Probes stay at least
 60 seconds apart. Opening a Deck menu does not start a probe.
 
-A signed-out CLI opens its own browser sign-in page and waits up to 60 seconds
-on every run, and no option turns that off. After an authentication failure the
-provider therefore shows `SIGN IN` and background probes stop, including after
+When the CLI requests sign-in, the provider shows `SIGN IN` and pauses
+background checks without opening a browser. The pause persists after
 DockDeck restarts. Run `agy` in a terminal to sign in, then refresh manually or
 turn the provider off and on. Other failures keep the last values as stale data
 and retry on the normal schedule.
 
-Each probe is limited to 75 seconds and 256 KiB of output. Sleep, lock,
+The version check is limited to 3 seconds and 4 KiB of output. The quota
+command is limited to 30 seconds and 256 KiB of output. Sleep, lock,
 disabling the provider, and app shutdown cancel a running probe and stop its
 process group.
 
