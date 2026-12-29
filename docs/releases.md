@@ -4,6 +4,24 @@ DockDeck is a pre-1.0 project. Public binaries are technical previews until a
 Developer ID-signed and notarized build is available. The root `VERSION` file is
 the single source of truth for the app's three-part version.
 
+## 0.1.9 preview integration
+
+This preview updates the repository's security checks. App behavior and
+Swift dependencies are unchanged from `v0.1.8-preview.1`.
+
+- [#68](https://github.com/bangwol/DockDeck/pull/68) updates the CodeQL
+  action to `4.39.7` to address
+  [GHSA-r4rr-x8p7-qv2x](https://github.com/github/codeql-action/security/advisories/GHSA-r4rr-x8p7-qv2x).
+- [#69](https://github.com/bangwol/DockDeck/pull/69) adds a daily check of
+  pinned GitHub Actions against release tags and upstream security advisories.
+  Dependabot now checks for Actions updates on weekdays. See the
+  [dependency update policy](../SECURITY.md#dependency-updates).
+
+The [v0.1.9-preview.1 release](https://github.com/bangwol/DockDeck/releases/tag/v0.1.9-preview.1)
+provides `DockDeck-0.1.9-macos-universal-unsigned.zip` and its SHA-256 checksum.
+The ad-hoc signed app supports Apple silicon and Intel Macs running macOS 13
+or later. It is not notarized.
+
 ## 0.1.8 preview integration
 
 This preview includes the changes since `v0.1.7-preview.1` in
